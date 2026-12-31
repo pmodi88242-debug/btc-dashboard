@@ -5,26 +5,23 @@ import numpy as np
 import time
 from datetime import datetime, timezone, timedelta
 
-st.set_page_config(page_title="Delta India BTC 1DTE Pro+", layout="centered")
+st.set_page_config(page_title="Delta India BTC 1DTE Pro Plus Dashboard — Piyush Modi", layout="centered")
 
 HOST = "api.india.delta.exchange"
 BASE = "https://" + HOST + "/v2"
-HEADERS = {"Accept": "application/json", "User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"}
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # --- HIGH-IMPACT US NEWS DETECTOR ---
 def get_news_events_for_dt(dt_ist):
     day = dt_ist.day
-    weekday = dt_ist.weekday()  # Monday=0 ... Friday=4
+    weekday = dt_ist.weekday()
     alerts = []
-
     if weekday == 4 and 1 <= day <= 7:
         alerts.append("US NFP (First Friday)")
     if 10 <= day <= 15 and weekday in [1, 2, 3]:
         alerts.append("US CPI/PPI Window")
     if dt_ist.month in [1, 3, 5, 6, 7, 9, 11, 12] and 14 <= day <= 21 and weekday in [1, 2]:
         alerts.append("FOMC Fed Meeting")
-
     return alerts
 
 def add_indicators(df):
@@ -58,10 +55,8 @@ def add_indicators(df):
     df["ST"] = stb
     return df
 
-# Smart Asymmetric Buffer (Put vs Call + Low-IV Boost)
 def get_smart_buffers(spot, straddle):
     straddle_pct = (straddle / spot) * 100 if spot > 0 else 2.5
-    # Low-IV regime (< 2.2% straddle): tighten multiplier to 1.75x so premium stays high
     if straddle_pct < 2.2:
         put_mult, call_mult = 1.75, 2.00
         regime = "Low IV (1.75x Put / 2.0x Call)"
@@ -73,27 +68,42 @@ def get_smart_buffers(spot, straddle):
     call_buf = max(straddle * call_mult, spot * 0.062)
     return put_buf, call_buf, regime
 
-def get_live_data():
+# Cache 4H candles for 3 minutes so 3-second spot/options ticks run ultra-fast
+@st.cache_data(ttl=180)
+def get_4h_candles_cached():
     end_ts = int(datetime.now(timezone.utc).timestamp())
     start_ts = end_ts - (150 * 14400)
+    headers = {"Accept": "application/json", "User-Agent": f"Mozilla/5.0-{end_ts}"}
     c_res = requests.get(
         BASE + "/history/candles",
-        params={"resolution": "4h", "symbol": "BTCUSD", "start": start_ts, "end": end_ts, "_t": end_ts},
-        headers=HEADERS, timeout=15
+        params={"resolution": "4h", "symbol": "BTCUSD", "start": start_ts, "end": end_ts},
+        headers=headers, timeout=12
     ).json()
     df = pd.DataFrame(c_res["result"]).sort_values("time").reset_index(drop=True)
     for col in ["open", "high", "low", "close"]:
         df[col] = df[col].astype(float)
+    return add_indicators(df)
 
-    spot_res = requests.get(BASE + "/tickers/BTCUSD", headers=HEADERS, timeout=10).json()
-    live_spot = float(spot_res.get("result", {}).get("mark_price", df["close"].iloc[-1]))
+# Uncached fresh live tick fetch every 3 seconds
+def get_instant_live_ticks(fallback_spot):
+    ts_ms = int(time.time() * 1000)
+    fresh_headers = {
+        "Accept": "application/json",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "User-Agent": f"DeltaLiveClient/{ts_ms}"
+    }
+    with requests.Session() as s:
+        spot_res = s.get(BASE + "/tickers/BTCUSD", params={"ts": ts_ms}, headers=fresh_headers, timeout=8).json()
+        res_obj = spot_res.get("result", {})
+        live_spot = float(res_obj.get("spot_price") or res_obj.get("close") or res_obj.get("mark_price") or fallback_spot)
 
-    opt_res = requests.get(
-        BASE + "/tickers",
-        params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC"},
-        headers=HEADERS, timeout=15
-    ).json()
-    return df, live_spot, opt_res.get("result", [])
+        opt_res = s.get(
+            BASE + "/tickers",
+            params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC", "ts": ts_ms},
+            headers=fresh_headers, timeout=10
+        ).json()
+    return live_spot, opt_res.get("result", [])
 
 @st.cache_data(ttl=1800)
 def run_daily_updated_backtest():
@@ -101,10 +111,11 @@ def run_daily_updated_backtest():
     start_ts = end_ts - (730 * 86400)
     rows, cur_end = [], end_ts
     c_url = BASE + "/history/candles"
+    headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
 
     while cur_end > start_ts:
         cur_start = max(start_ts, cur_end - (300 * 14400))
-        res = requests.get(c_url, params={"resolution": "4h", "symbol": "BTCUSD", "start": cur_start, "end": cur_end}, headers=HEADERS, timeout=15).json()
+        res = requests.get(c_url, params={"resolution": "4h", "symbol": "BTCUSD", "start": cur_start, "end": cur_end}, headers=headers, timeout=15).json()
         batch = res.get("result", [])
         if not batch:
             break
@@ -139,7 +150,6 @@ def run_daily_updated_backtest():
         put_s = round((spot - put_buf) / 200) * 200
         call_s = round((spot + call_buf) / 200) * 200
 
-        # Slightly higher yield in low IV + asymmetric call safety
         low_iv_boost = 1.15 if ((r["straddle"] / spot) * 100 < 2.2) else 1.0
         if sc >= 2:
             side = "1-SIDE PUT"
@@ -182,13 +192,11 @@ def run_daily_updated_backtest():
 
     return pd.DataFrame(trades).iloc[::-1].reset_index(drop=True)
 
-# --- UI ---
-now_ist = datetime.now(IST)
-now_ist_str = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
-st.title("📊 Delta India: BTC 1DTE Pro+ Dashboard")
-st.caption(f"🟢 Auto-Loaded Live Data at: **{now_ist_str}** | Window: 9:30 PM IST → Next-to-Next Day 5:30 PM IST")
+# --- HEADER ---
+now_ist_top = datetime.now(IST)
+st.title("📊 Delta India BTC 1DTE Pro Plus Dashboard — Piyush Modi")
 
-today_news = get_news_events_for_dt(now_ist)
+today_news = get_news_events_for_dt(now_ist_top)
 if today_news:
     st.error(f"🚨 **HIGH-IMPACT NEWS ALERT TODAY ({', '.join(today_news)}):** Volatility spike risk high — trade skip karna safe rahega.")
 else:
@@ -196,10 +204,14 @@ else:
 
 tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Daily & 2-Year Backtest"])
 
-with tab1:
+# --- REAL-TIME 3-SECOND AUTO-TICKING FRAGMENT ---
+@st.fragment(run_every=3)
+def render_live_signal_panel():
+    now_ist = datetime.now(IST)
+    st.caption(f"🟢 Real-Time Auto-Tick (Every 3s) | Last Live Update: **{now_ist.strftime('%d %b %Y, %I:%M:%S %p IST')}**")
     try:
-        df, spot, options = get_live_data()
-        df = add_indicators(df)
+        df = get_4h_candles_cached()
+        spot, options = get_instant_live_ticks(df["close"].iloc[-1])
 
         target_exp_date = (now_ist + timedelta(days=2)).date()
         target_exp_code = target_exp_date.strftime("%d%m%y")
@@ -215,6 +227,8 @@ with tab1:
             quotes = o.get("quotes") or {}
             best_bid = float(quotes.get("best_bid", 0) or 0)
             best_ask = float(quotes.get("best_ask", 0) or 0)
+            # Use mid-price between bid & ask for live ATM straddle tick, fallback to mark
+            live_opt_px = ((best_bid + best_ask) / 2.0) if (best_bid > 0 and best_ask > 0) else (best_bid if best_bid > 0 else mark)
             exec_prem = best_bid if best_bid > 0 else mark
 
             if otype == "P":
@@ -227,7 +241,7 @@ with tab1:
                 if 20 <= hrs <= 65:
                     expiries.setdefault(exp_s, {"hrs": hrs, "strikes": {}})
                     expiries[exp_s]["strikes"].setdefault(strike, {})[otype] = {
-                        "mark": mark, "bid": exec_prem, "ask": best_ask
+                        "live": live_opt_px, "mark": mark, "bid": exec_prem, "ask": best_ask
                     }
             except Exception:
                 continue
@@ -237,8 +251,8 @@ with tab1:
 
         smap = expiries[exp_s]["strikes"]
         atm = min(smap.keys(), key=lambda s: abs(s - spot))
-        atm_c = smap[atm].get("C", {}).get("mark", 0.0)
-        atm_p = smap[atm].get("P", {}).get("mark", 0.0)
+        atm_c = smap[atm].get("C", {}).get("live", 0.0)
+        atm_p = smap[atm].get("P", {}).get("live", 0.0)
         straddle = atm_c + atm_p
 
         put_buf, call_buf, regime_label = get_smart_buffers(spot, straddle)
@@ -260,8 +274,8 @@ with tab1:
         sc += 1 if r["ADX"] < 20 else (-1 if (r["ADX"] >= 25 and spot < r["EMA21"]) else 0)
 
         c1, c2, c3 = st.columns(3)
-        c1.metric("Delta BTC Live Spot", f"${spot:,.1f}")
-        c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.1f}", f"C: ${atm_c:.0f} + P: ${atm_p:.0f}")
+        c1.metric("Delta BTC Live Spot", f"${spot:,.2f}")
+        c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.2f}", f"C: ${atm_c:.2f} + P: ${atm_p:.2f}")
         c3.metric("Asymmetric Safe Buffer", f"-${put_buf:,.0f} / +${call_buf:,.0f}", regime_label)
         st.divider()
 
@@ -285,10 +299,9 @@ with tab1:
                 f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** (Live Bid: `${call_prem:.2f}` | 2x SL: `${call_prem * 2:.2f}`)"
             )
 
-        # Liquidity / Spread Warning if Bid is much lower than Ask
         if (put_info["ask"] > 0 and put_info["bid"] > 0 and (put_info["ask"] - put_info["bid"]) > put_info["bid"] * 0.35) or \
            (call_info["ask"] > 0 and call_info["bid"] > 0 and (call_info["ask"] - call_info["bid"]) > call_info["bid"] * 0.35):
-            st.warning("⚠️ **Spread Alert:** Option chain mein Bid-Ask spread thoda chauda hai — Market Order ke bajay **Limit Order (Live Bid par)** lagayein.")
+            st.warning("⚠️ **Spread Alert:** Bid-Ask spread thoda chauda hai — **Limit Order (Live Bid par)** lagayein.")
 
         st.caption(f"1 DTE Expiry: {exp_s} (5:30 PM IST | {expiries[exp_s]['hrs']:.1f}h left) | 4H Supertrend: {'GREEN' if r['ST'] else 'RED'} | ADX: {r['ADX']:.1f} | PCR: {pcr:.2f}")
 
@@ -302,7 +315,10 @@ with tab1:
 | **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | `2.25x` Straddle / `6.2%` min buffer upar |
         """)
     except Exception as e:
-        st.error(f"Error loading live data: {e}")
+        st.error(f"Live feed reconnecting... ({e})")
+
+with tab1:
+    render_live_signal_panel()
 
 with tab2:
     st.subheader("📅 Daily & 2-Year Backtest (News vs. No-News Comparison)")
@@ -342,4 +358,3 @@ with tab2:
         st.divider()
         display_df = res.drop(columns=["pnl_btc", "is_news"])
         st.dataframe(display_df, use_container_width=True, height=450)
-
