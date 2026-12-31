@@ -5,9 +5,8 @@ import numpy as np
 import time
 from datetime import datetime, timezone
 
-st.set_page_config(page_title="Delta India BTC 1DTE", layout="centered")
+st.set_page_config(page_title="Delta India BTC 1DTE Pro", layout="centered")
 
-# Full Delta Exchange India API URL (built safely)
 HOST = "api.india.delta.exchange"
 BASE = "https://" + HOST + "/v2"
 HEADERS = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
@@ -47,17 +46,16 @@ def add_indicators(df):
 def get_live_data():
     end_ts = int(datetime.now(timezone.utc).timestamp())
     start_ts = end_ts - (150 * 14400)
-    c_url = BASE + "/history/candles"
-    c_res = requests.get(c_url, params={"resolution": "4h", "symbol": "BTCUSD", "start": start_ts, "end": end_ts}, headers=HEADERS, timeout=15).json()
+    c_res = requests.get(BASE + "/history/candles", params={"resolution": "4h", "symbol": "BTCUSD", "start": start_ts, "end": end_ts}, headers=HEADERS, timeout=15).json()
     df = pd.DataFrame(c_res["result"]).sort_values("time").reset_index(drop=True)
     for col in ["open", "high", "low", "close"]:
         df[col] = df[col].astype(float)
 
-    t_url = BASE + "/tickers"
-    opt_res = requests.get(t_url, params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC"}, headers=HEADERS, timeout=15).json()
+    opt_res = requests.get(BASE + "/tickers", params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC"}, headers=HEADERS, timeout=15).json()
     return df, opt_res.get("result", [])
 
-def run_2yr_backtest():
+@st.cache_data(ttl=1800)
+def run_daily_updated_backtest():
     end_ts = int(datetime.now(timezone.utc).timestamp())
     start_ts = end_ts - (730 * 86400)
     rows, cur_end = [], end_ts
@@ -71,7 +69,7 @@ def run_2yr_backtest():
             break
         rows.extend(batch)
         cur_end = cur_start - 1
-        time.sleep(0.2)
+        time.sleep(0.15)
 
     df = pd.DataFrame(rows).drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
     df["ist"] = pd.to_datetime(df["time"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata")
@@ -83,33 +81,59 @@ def run_2yr_backtest():
     df["straddle"] = df["close"] * df["rv"] * np.sqrt(11.25) * 0.80
 
     trades = []
-    for i in range(60, len(df) - 11):
+    for i in range(60, len(df)):
         r = df.iloc[i]
         if r["ist"].hour != 17 or pd.isna(r["straddle"]):
             continue
-        spot, buf = r["close"], r["straddle"] * 2.0
+        spot = r["close"]
+        buf = max(r["straddle"] * 2.0, spot * 0.055)
+
         sc = (1 if (spot > r["EMA21"] and spot > r["EMA50"]) else (-1 if (spot < r["EMA21"] and spot < r["EMA50"]) else 0))
         sc += 1 if r["ST"] else -1
         sc += 1 if spot >= df.iloc[i - 1]["close"] else -1
         sc += 1 if r["ADX"] < 20 else (-1 if (r["ADX"] >= 25 and spot < r["EMA21"]) else 0)
 
-        bull = (sc > 0) or (sc == 0 and r["ST"])
-        win_df = df.iloc[i + 1 : i + 12]
-        if bull:
-            strike = round((spot - buf) / 200) * 200
-            loss = win_df["low"].min() <= strike
-            side = "PUT SELL"
-        else:
-            strike = round((spot + buf) / 200) * 200
-            loss = win_df["high"].max() >= strike
-            side = "CALL SELL"
-        trades.append({"Date": r["ist"].strftime("%Y-%m-%d"), "Side": side, "Spot": spot, "Strike": strike, "Result": "LOSS" if loss else "WIN"})
+        put_s = round((spot - buf) / 200) * 200
+        call_s = round((spot + buf) / 200) * 200
 
-    return pd.DataFrame(trades)
+        if sc >= 2:
+            side = "1-SIDE PUT"
+            strike_txt = f"{int(put_s)} PE"
+        elif sc <= -2:
+            side = "1-SIDE CALL"
+            strike_txt = f"{int(call_s)} CE"
+        else:
+            side = "BOTH (STRANGLE)"
+            strike_txt = f"{int(put_s)} PE + {int(call_s)} CE"
+
+        # Check if 45H window is complete or still running
+        if i + 11 < len(df):
+            win_df = df.iloc[i + 1 : i + 12]
+            if sc >= 2:
+                loss = win_df["low"].min() <= put_s
+            elif sc <= -2:
+                loss = win_df["high"].max() >= call_s
+            else:
+                loss = (win_df["low"].min() <= put_s) or (win_df["high"].max() >= call_s)
+            status = "LOSS" if loss else "WIN"
+        else:
+            status = "RUNNING (Active 45H)"
+
+        trades.append({
+            "Date (9:30 PM IST)": r["ist"].strftime("%Y-%m-%d"),
+            "Score": f"{sc:+d}/4",
+            "Action": side,
+            "Entry Spot": round(spot, 1),
+            "2x Strike": strike_txt,
+            "Status": status
+        })
+
+    # Show newest trades first so daily updates appear at the top
+    return pd.DataFrame(trades).iloc[::-1].reset_index(drop=True)
 
 # --- UI ---
-st.title("📊 Delta India: BTC 1DTE (45H) Signal & Backtest")
-tab1, tab2 = st.tabs(["🎯 Live Signal & Strike", "📈 2-Year Backtest"])
+st.title("📊 Delta India: BTC 1DTE Pro Dashboard")
+tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Daily & 2-Year Backtest"])
 
 with tab1:
     if st.button("🔄 Refresh Live Signal"):
@@ -145,10 +169,12 @@ with tab1:
         smap = expiries[exp_s]["strikes"]
         atm = min(smap.keys(), key=lambda s: abs(s - spot))
         straddle = smap[atm].get("C", 0.0) + smap[atm].get("P", 0.0)
-        buf = straddle * 2.0
+        buf = max(straddle * 2.0, spot * 0.055)
 
         otm_put = min(smap.keys(), key=lambda s: abs(s - (spot - buf)))
         otm_call = min(smap.keys(), key=lambda s: abs(s - (spot + buf)))
+        put_prem = smap[otm_put].get("P", 0.0)
+        call_prem = smap[otm_call].get("C", 0.0)
 
         r = df.iloc[-1]
         sc = (1 if (spot > r["EMA21"] and spot > r["EMA50"]) else (-1 if (spot < r["EMA21"] and spot < r["EMA50"]) else 0))
@@ -160,23 +186,54 @@ with tab1:
         c1, c2, c3 = st.columns(3)
         c1.metric("Delta BTC Spot", f"${spot:,.1f}")
         c2.metric("1x ATM Straddle", f"${straddle:,.0f}")
-        c3.metric("2x Strike Buffer", f"±${buf:,.0f}")
+        c3.metric("2x Safe Buffer", f"±${buf:,.0f}")
         st.divider()
 
-        if (sc > 0) or (sc == 0 and r["ST"]):
-            st.success(f"## 🟢 SIDEWAYS TO BULLISH\n### 👉 SELL PUT: **`P-BTC-{int(otm_put)}-{exp_s}`**")
+        if sc >= 2:
+            st.success(
+                f"## 🟢 1-SIDED BULLISH (Score: {sc:+d}/5)\n"
+                f"### 👉 SELL ONLY PUT: **`P-BTC-{int(otm_put)}-{exp_s}`**\n"
+                f"**Entry Prem:** `${put_prem:.2f}` | **2x SL Trigger:** `${put_prem * 2:.2f}`"
+            )
+        elif sc <= -2:
+            st.error(
+                f"## 🔴 1-SIDED BEARISH (Score: {sc:+d}/5)\n"
+                f"### 👉 SELL ONLY CALL: **`C-BTC-{int(otm_call)}-{exp_s}`**\n"
+                f"**Entry Prem:** `${call_prem:.2f}` | **2x SL Trigger:** `${call_prem * 2:.2f}`"
+            )
         else:
-            st.error(f"## 🔴 SIDEWAYS TO BEARISH\n### 👉 SELL CALL: **`C-BTC-{int(otm_call)}-{exp_s}`**")
+            st.warning(
+                f"## 🟡 NEUTRAL / RANGE-BOUND (Score: {sc:+d}/5)\n"
+                f"### 👉 SELL BOTH SIDES (STRANGLE):\n"
+                f"* **PUT:** **`P-BTC-{int(otm_put)}-{exp_s}`** (Prem: `${put_prem:.2f}` | 2x SL: `${put_prem * 2:.2f}`)\n"
+                f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** (Prem: `${call_prem:.2f}` | 2x SL: `${call_prem * 2:.2f}`)"
+            )
 
-        st.caption(f"Score: {sc}/5 | 4H Supertrend: {'GREEN' if r['ST'] else 'RED'} | ADX: {r['ADX']:.1f} | PCR: {pcr:.2f}")
+        st.caption(f"Expiry: {exp_s} ({expiries[exp_s]['hrs']:.1f}h left) | 4H Supertrend: {'GREEN' if r['ST'] else 'RED'} | ADX: {r['ADX']:.1f} | PCR: {pcr:.2f}")
+
+        st.divider()
+        st.subheader("📌 Points-Based Trading Rule (Kab 1-Sided aur Kab Strangle)")
+        st.markdown("""
+| Score Range | Market Bias | Kya Sell Karein? | Reason |
+| :--- | :--- | :--- | :--- |
+| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | Trend & Support strong hai |
+| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | Direction clear nahi, dono taraf buffer safe |
+| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | Downtrend & Call resistance active |
+        """)
     except Exception as e:
         st.error(f"Error: {e}")
 
 with tab2:
-    if st.button("🚀 Run 2-Year Backtest Now"):
-        with st.spinner("Downloading 2 years of Delta India data..."):
-            res = run_2yr_backtest()
-            wins = (res["Result"] == "WIN").sum()
-            total = len(res)
-            st.metric("2-Year Overall Win Rate", f"{wins/total*100:.2f}%", f"{wins} Wins / {total - wins} Losses ({total} Days)")
-            st.dataframe(res, use_container_width=True)
+    st.subheader("📅 Daily Auto-Updated Backtest Log (Newest First)")
+    if st.button("🔄 Update Latest Daily Backtest"):
+        st.cache_data.clear()
+    with st.spinner("Loading live 2-year + today's daily backtest log..."):
+        res = run_daily_updated_backtest()
+        completed = res[res["Status"].isin(["WIN", "LOSS"])]
+        wins = (completed["Status"] == "WIN").sum()
+        total = len(completed)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("2-Year Win Rate", f"{wins/total*100:.2f}%" if total > 0 else "0%")
+        c2.metric("Completed Cycles", f"{total} Days", f"{wins} Wins / {total - wins} Losses")
+        c3.metric("Latest Entry", res["Date (9:30 PM IST)"].iloc[0], res["Status"].iloc[0])
+        st.dataframe(res, use_container_width=True, height=500)
