@@ -404,4 +404,20 @@ with tab2:
 
         comp_df = pd.DataFrame(monthly_log)
         net_comp_profit = cur_cap - total_deposited
-        net_comp_roi = (net_comp_profit / total_deposited * 100
+        net_comp_roi = (net_comp_profit / total_deposited * 100)
+        st.divider()
+        st.markdown("### 2️⃣ Monthly Add-On + Profit Auto-Compounding Result (24 Months)")
+        c_a, c_b, c_c = st.columns(3)
+        c_a.metric("Total Invested ($)", f"${total_deposited:,.2f}", f"Start ${cap_input:.0f} + ${monthly_add_usd:.0f}/mo")
+        c_b.metric("Final Ending Capital ($)", f"${cur_cap:,.2f}", f"Final Lot Size: {cur_lots} Lots")
+        c_c.metric("Net Compounded Profit", f"${net_comp_profit:+,.2f}", f"Net Gain: {net_comp_roi:+.1f}% on Total Invested")
+
+        st.markdown("#### 📊 Mahine-Dar-Mahine (Month-by-Month) Growth Table")
+        st.dataframe(comp_df, use_container_width=True, height=280)
+
+        st.divider()
+        st.markdown("### 📋 Day-Wise Daily & 2-Year Trade History (Newest First)")
+        display_df = res[["Date", "News", "Score", "Action", "Spot", "Strike", "Day P&L ($)", "Status", "Exit Time (IST)"]]
+        st.dataframe(display_df, use_container_width=True, height=450)
+    except Exception as e:
+        st.error(f"Backtest load error: {e}")                
