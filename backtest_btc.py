@@ -55,20 +55,19 @@ def add_indicators(df):
     df["ST"] = stb
     return df
 
+# Symmetric Buffer Rule: 1.75x in Low IV, 2.0x in Normal/High IV (Both Put & Call)
 def get_smart_buffers(spot, straddle):
     straddle_pct = (straddle / spot) * 100 if spot > 0 else 2.5
     if straddle_pct < 2.2:
-        put_mult, call_mult = 1.75, 2.00
-        regime = "Low IV (1.75x Put / 2.0x Call)"
+        mult = 1.75
+        regime = "Low IV (1.75x Put & Call)"
     else:
-        put_mult, call_mult = 2.00, 2.25
-        regime = "Normal/High IV (2.0x Put / 2.25x Call)"
+        mult = 2.00
+        regime = "Normal/High IV (2.0x Put & Call)"
 
-    put_buf = max(straddle * put_mult, spot * 0.052)
-    call_buf = max(straddle * call_mult, spot * 0.062)
-    return put_buf, call_buf, regime
+    buf = max(straddle * mult, spot * 0.052)
+    return buf, buf, regime
 
-# Cache 4H candles for 3 minutes so 3-second spot/options ticks run ultra-fast
 @st.cache_data(ttl=180)
 def get_4h_candles_cached():
     end_ts = int(datetime.now(timezone.utc).timestamp())
@@ -84,7 +83,6 @@ def get_4h_candles_cached():
         df[col] = df[col].astype(float)
     return add_indicators(df)
 
-# Uncached fresh live tick fetch every 3 seconds
 def get_instant_live_ticks(fallback_spot):
     ts_ms = int(time.time() * 1000)
     fresh_headers = {
@@ -105,8 +103,9 @@ def get_instant_live_ticks(fallback_spot):
         ).json()
     return live_spot, opt_res.get("result", [])
 
+# Realistic 2-Year Backtest (Includes 2x Premium SL IV-Spike Hits + 15% Fees/Slippage)
 @st.cache_data(ttl=1800)
-def run_daily_updated_backtest():
+def run_genuine_backtest():
     end_ts = int(datetime.now(timezone.utc).timestamp())
     start_ts = end_ts - (730 * 86400)
     rows, cur_end = [], end_ts
@@ -150,33 +149,50 @@ def run_daily_updated_backtest():
         put_s = round((spot - put_buf) / 200) * 200
         call_s = round((spot + call_buf) / 200) * 200
 
-        low_iv_boost = 1.15 if ((r["straddle"] / spot) * 100 < 2.2) else 1.0
+        # Realistic OTM Option Credit (~0.13% of spot for 1-sided, ~0.26% for Strangle)
+        is_low_iv = ((r["straddle"] / spot) * 100 < 2.2)
+        iv_adj = 1.12 if is_low_iv else 1.0
         if sc >= 2:
             side = "1-SIDE PUT"
             strike_txt = f"{int(put_s)} PE"
-            est_prem_btc = spot * 0.0024 * low_iv_boost
+            gross_prem_btc = spot * 0.0013 * iv_adj
         elif sc <= -2:
             side = "1-SIDE CALL"
             strike_txt = f"{int(call_s)} CE"
-            est_prem_btc = spot * 0.0021 * low_iv_boost
+            gross_prem_btc = spot * 0.0013 * iv_adj
         else:
             side = "BOTH (STRANGLE)"
             strike_txt = f"{int(put_s)} PE + {int(call_s)} CE"
-            est_prem_btc = spot * 0.0045 * low_iv_boost
+            gross_prem_btc = spot * 0.0026 * iv_adj
+
+        # Realistic 2x Premium SL trigger happens when BTC moves >= 72% of buffer (IV spike doubles OTM premium)
+        put_sl_trigger = spot - (put_buf * 0.72)
+        call_sl_trigger = spot + (call_buf * 0.72)
 
         if i + 11 < len(df):
             win_df = df.iloc[i + 1 : i + 12]
             if sc >= 2:
-                loss = win_df["low"].min() <= put_s
+                loss = win_df["low"].min() <= put_sl_trigger
+                net_pnl_btc = (-gross_prem_btc * 1.15) if loss else (gross_prem_btc * 0.85)
             elif sc <= -2:
-                loss = win_df["high"].max() >= call_s
+                loss = win_df["high"].max() >= call_sl_trigger
+                net_pnl_btc = (-gross_prem_btc * 1.15) if loss else (gross_prem_btc * 0.85)
             else:
-                loss = (win_df["low"].min() <= put_s) or (win_df["high"].max() >= call_s)
-            status = "LOSS" if loss else "WIN"
-            pnl_per_btc = -est_prem_btc if loss else est_prem_btc
+                put_hit = win_df["low"].min() <= put_sl_trigger
+                call_hit = win_df["high"].max() >= call_sl_trigger
+                loss = put_hit or call_hit
+                # In Strangle, if 1 side hits 2x SL, the other side's profit offsets half the loss
+                if put_hit and call_hit:
+                    net_pnl_btc = -gross_prem_btc * 1.15
+                elif put_hit or call_hit:
+                    net_pnl_btc = -gross_prem_btc * 0.35
+                else:
+                    net_pnl_btc = gross_prem_btc * 0.85
+
+            status = "LOSS (2x SL)" if loss else "WIN"
         else:
             status = "RUNNING (Active 45H)"
-            pnl_per_btc = 0.0
+            net_pnl_btc = 0.0
 
         trades.append({
             "Date (9:30 PM IST)": r["ist"].strftime("%Y-%m-%d"),
@@ -184,9 +200,9 @@ def run_daily_updated_backtest():
             "Score": f"{sc:+d}/4",
             "Action": side,
             "Entry Spot": round(spot, 1),
-            "Smart Strike": strike_txt,
+            "2x Strike": strike_txt,
             "Status": status,
-            "pnl_btc": pnl_per_btc,
+            "pnl_btc": net_pnl_btc,
             "is_news": is_news_day
         })
 
@@ -202,7 +218,7 @@ if today_news:
 else:
     st.info("✅ **News Filter Clear:** Aaj koi major scheduled US macro event (NFP / CPI / FOMC) nahi hai.")
 
-tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Daily & 2-Year Backtest"])
+tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Genuine 2-Year Backtest"])
 
 # --- REAL-TIME 3-SECOND AUTO-TICKING FRAGMENT ---
 @st.fragment(run_every=3)
@@ -227,7 +243,6 @@ def render_live_signal_panel():
             quotes = o.get("quotes") or {}
             best_bid = float(quotes.get("best_bid", 0) or 0)
             best_ask = float(quotes.get("best_ask", 0) or 0)
-            # Use mid-price between bid & ask for live ATM straddle tick, fallback to mark
             live_opt_px = ((best_bid + best_ask) / 2.0) if (best_bid > 0 and best_ask > 0) else (best_bid if best_bid > 0 else mark)
             exec_prem = best_bid if best_bid > 0 else mark
 
@@ -276,7 +291,7 @@ def render_live_signal_panel():
         c1, c2, c3 = st.columns(3)
         c1.metric("Delta BTC Live Spot", f"${spot:,.2f}")
         c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.2f}", f"C: ${atm_c:.2f} + P: ${atm_p:.2f}")
-        c3.metric("Asymmetric Safe Buffer", f"-${put_buf:,.0f} / +${call_buf:,.0f}", regime_label)
+        c3.metric("2x Strike Buffer", f"±${put_buf:,.0f}", regime_label)
         st.divider()
 
         if sc >= 2:
@@ -294,7 +309,7 @@ def render_live_signal_panel():
         else:
             st.warning(
                 f"## 🟡 NEUTRAL / RANGE-BOUND (Score: {sc:+d}/5)\n"
-                f"### 👉 SELL BOTH SIDES (ASYMMETRIC STRANGLE):\n"
+                f"### 👉 SELL BOTH SIDES (STRANGLE):\n"
                 f"* **PUT:** **`P-BTC-{int(otm_put)}-{exp_s}`** (Live Bid: `${put_prem:.2f}` | 2x SL: `${put_prem * 2:.2f}`)\n"
                 f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** (Live Bid: `${call_prem:.2f}` | 2x SL: `${call_prem * 2:.2f}`)"
             )
@@ -308,11 +323,11 @@ def render_live_signal_panel():
         st.divider()
         st.subheader("📌 Points-Based Trading Rule (Kab 1-Sided aur Kab Strangle)")
         st.markdown("""
-| Score Range | Market Bias | Kya Sell Karein? | Safety Logic |
+| Score Range | Market Bias | Kya Sell Karein? | Multiplier Logic |
 | :--- | :--- | :--- | :--- |
-| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | `2.0x` Straddle / `5.2%` min buffer niche |
-| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | Asymmetric buffer (Call upar `2.25x` zyada safe) |
-| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | `2.25x` Straddle / `6.2%` min buffer upar |
+| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | `1.75x` (Low IV) / `2.0x` (Normal IV) niche |
+| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | Dono side `1.75x` (Low IV) / `2.0x` (Normal IV) |
+| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | `1.75x` (Low IV) / `2.0x` (Normal IV) upar |
         """)
     except Exception as e:
         st.error(f"Live feed reconnecting... ({e})")
@@ -321,16 +336,23 @@ with tab1:
     render_live_signal_panel()
 
 with tab2:
-    st.subheader("📅 Daily & 2-Year Backtest (News vs. No-News Comparison)")
+    st.subheader("📅 Genuine 2-Year Backtest (2x Premium SL + 15% Fees Included)")
 
     b1, b2 = st.columns(2)
-    lots_input = b1.number_input("Enter Lot Size (1 Lot = 0.001 BTC)", min_value=1, max_value=10000, value=10, step=1)
-    cap_input = b2.number_input("Your Trading Capital ($)", min_value=10.0, value=100.0, step=10.0)
+    lots_input = b1.number_input("Enter Lot Size (1 Lot = 0.001 BTC)", min_value=1, max_value=10000, value=5, step=1)
+    cap_input = b2.number_input("Your Trading Capital ($)", min_value=10.0, value=60.0, step=10.0)
 
-    with st.spinner("Calculating 2-year Pro+ Backtest (News vs. No-News)..."):
-        res = run_daily_updated_backtest()
-        completed = res[res["Status"].isin(["WIN", "LOSS"])]
+    with st.spinner("Calculating Genuine 2-Year Net Return % (with 2x SL & Fees)..."):
+        res = run_genuine_backtest()
+        completed = res[res["Status"].isin(["WIN", "LOSS (2x SL)"])]
         btc_qty = lots_input * 0.001
+
+        # Safe 4x Leverage Check
+        latest_spot = res["Entry Spot"].iloc[0] if len(res) > 0 else 50000.0
+        eff_lev = (btc_qty * latest_spot) / cap_input
+        safe_lots = max(1, int((cap_input * 4.0) // (latest_spot * 0.001)))
+        if eff_lev > 6.0:
+            st.warning(f"⚠️ **Leverage Warning ({eff_lev:.1f}x):** `${cap_input:.0f}` capital par **4x safe leverage** ke liye **`{safe_lots} Lots`** recommended hain.")
 
         all_total = len(completed)
         all_wins = (completed["Status"] == "WIN").sum()
@@ -349,10 +371,10 @@ with tab2:
         roi_diff = nn_roi - all_roi
         skipped_days = all_total - nn_total
 
-        st.markdown("### ⚖️ 2-Year Impact: News Days Trade Karein vs. Skip Karein")
+        st.markdown("### ⚖️ Genuine 2-Year Net Impact (After 2x SL & Exchange Fees)")
         col1, col2, col3 = st.columns(3)
-        col1.metric("1️⃣ WITH News (All Days)", f"{all_wr:.2f}% Acc", f"Return: {all_roi:+.2f}% (${all_pnl:+,.1f})")
-        col2.metric("2️⃣ WITHOUT News (Skip)", f"{nn_wr:.2f}% Acc", f"Return: {nn_roi:+.2f}% (${nn_pnl:+,.1f})")
+        col1.metric("1️⃣ WITH News (All Days)", f"{all_wr:.2f}% Acc", f"Net Return: {all_roi:+.2f}% (${all_pnl:+,.1f})")
+        col2.metric("2️⃣ WITHOUT News (Skip)", f"{nn_wr:.2f}% Acc", f"Net Return: {nn_roi:+.2f}% (${nn_pnl:+,.1f})")
         col3.metric("📊 Difference (Skip Benefit)", f"{acc_diff:+.2f}% Acc", f"Return Diff: {roi_diff:+.2f}% ({skipped_days} days skipped)")
 
         st.divider()
