@@ -119,7 +119,6 @@ def get_instant_live_ticks(fallback_spot):
         opt_res = s.get(BASE + "/tickers", params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC", "ts": ts_ms}, headers=hdr, timeout=10).json()
     return live_spot, opt_res.get("result", [])
 
-# Fast 2-Year Backtest with Exact Exit Candle Timestamp (1 DTE vs 0 DTE)
 @st.cache_data(ttl=1800)
 def run_genuine_backtest(aggressive=False):
     end_ts = int(datetime.now(timezone.utc).timestamp())
@@ -176,7 +175,6 @@ def run_genuine_backtest(aggressive=False):
             side, strike_txt, gross_prem_btc = "STRANGLE", f"{int(put_s)} PE + {int(call_s)} CE", spot * (base_yield * 2.0) * iv_adj
 
         put_sl, call_sl = spot - (put_buf * 0.70), spot + (call_buf * 0.70)
-        # Expiry is next-to-next day 5:30 PM IST (entry + 44 hours)
         exp_date = (r["ist"] + timedelta(hours=44)).date()
 
         if i + 10 < len(df):
@@ -185,7 +183,6 @@ def run_genuine_backtest(aggressive=False):
             hit_candle_time = None
             put_hit, call_hit = False, False
 
-            # Step candle-by-candle to capture exact 1 DTE vs 0 DTE exit timestamp
             for _, c_row in win_df.iterrows():
                 c_close_ist = c_row["ist"] + timedelta(hours=4)
                 if sc >= 2:
@@ -217,7 +214,6 @@ def run_genuine_backtest(aggressive=False):
                     net_pnl_btc = (-gross_prem_btc * 1.18) if (put_hit and call_hit) else (-gross_prem_btc * 0.45)
                 status = "LOSS (2x SL)"
             else:
-                # 90% TP booked by 0 DTE afternoon (around 1:30 PM IST on expiry day)
                 tp_time = win_df.iloc[-1]["ist"] + timedelta(hours=4)
                 dte_tag = "0 DTE" if tp_time.date() == exp_date else "1 DTE"
                 exit_time_str = f"{dte_tag} | {tp_time.strftime('%d-%b %I:%M %p')}"
@@ -243,7 +239,6 @@ def run_genuine_backtest(aggressive=False):
 
     return pd.DataFrame(trades).iloc[::-1].reset_index(drop=True)
 
-# --- HEADER ---
 now_ist_top = datetime.now(IST)
 st.title("⚡ Delta India BTC 1DTE Pro Plus Dashboard — Piyush Modi")
 
@@ -397,6 +392,16 @@ with tab2:
             cur_cap = max(0.0, cur_cap + m_pnl_usd)
             if reinvest_profit and m_pnl_usd > 0:
                 cur_lots += int(m_pnl_usd * ratio)
-            monthly_log.append({
-                "Month": m, "Active Lots": cur_lots, "Month Profit ($)": round(m_pnl_usd, 2),
-                "Monthly Return %": f"{(m_pnl_usd / m_start_cap * 100) if m_start_cap > 0 else 0:+.1f}%",
+            m_ret_pct = (m_pnl_usd / m_start_cap * 100) if m_start_cap > 0 else 0.0
+            row_dict = {
+                "Month": m,
+                "Active Lots": cur_lots,
+                "Month Profit ($)": round(m_pnl_usd, 2),
+                "Monthly Return %": f"{m_ret_pct:+.1f}%",
+                "Ending Capital ($)": round(cur_cap, 2)
+            }
+            monthly_log.append(row_dict)
+
+        comp_df = pd.DataFrame(monthly_log)
+        net_comp_profit = cur_cap - total_deposited
+        net_comp_roi = (net_comp_profit / total_deposited * 100
