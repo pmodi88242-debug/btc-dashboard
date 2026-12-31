@@ -7,6 +7,99 @@ from datetime import datetime, timezone, timedelta
 
 st.set_page_config(page_title="Delta India BTC 1DTE Pro Plus Dashboard — Piyush Modi", layout="centered")
 
+# --- HIGH-TECH QUANT TERMINAL CSS THEME ---
+st.markdown("""
+<style>
+    /* Hide Streamlit top red/rainbow bar and clean header */
+    [data-testid="stDecoration"] {
+        display: none !important;
+    }
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+    }
+
+    /* Deep Cyber-Slate Gradient + Subtle Tech Grid Background */
+    .stApp {
+        background-color: #060913;
+        background-image: 
+            radial-gradient(circle at 15% 15%, rgba(0, 245, 212, 0.08) 0%, transparent 40%),
+            radial-gradient(circle at 85% 25%, rgba(59, 130, 246, 0.10) 0%, transparent 45%),
+            linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+        background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+        color: #E2E8F0;
+    }
+
+    /* Glowing High-Tech Title */
+    h1 {
+        background: linear-gradient(90deg, #00F5D4 0%, #38BDF8 50%, #818CF8 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        font-weight: 800 !important;
+        letter-spacing: -0.5px;
+    }
+
+    /* Glassmorphism Metric Cards */
+    div[data-testid="stMetric"] {
+        background: rgba(15, 23, 42, 0.72);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(56, 189, 248, 0.25);
+        border-radius: 14px;
+        padding: 14px 16px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    div[data-testid="stMetric"]:hover {
+        border-color: rgba(0, 245, 212, 0.6);
+        transform: translateY(-2px);
+    }
+    div[data-testid="stMetricLabel"] {
+        color: #94A3B8 !important;
+        font-size: 0.85rem !important;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+    }
+    div[data-testid="stMetricValue"] {
+        color: #F8FAFC !important;
+        font-weight: 700 !important;
+    }
+
+    /* High-Tech Alert & Signal Boxes */
+    div[data-testid="stAlert"] {
+        background: rgba(15, 23, 42, 0.82) !important;
+        backdrop-filter: blur(12px);
+        border-radius: 14px !important;
+        border: 1px solid rgba(56, 189, 248, 0.3) !important;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Sleek Neon Tabs */
+    button[data-baseweb="tab"] {
+        background: rgba(15, 23, 42, 0.6) !important;
+        border-radius: 10px 10px 0 0 !important;
+        border: 1px solid rgba(56, 189, 248, 0.18) !important;
+        color: #94A3B8 !important;
+        font-weight: 600 !important;
+        padding: 8px 18px !important;
+        margin-right: 6px !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        background: linear-gradient(135deg, rgba(0, 245, 212, 0.16), rgba(56, 189, 248, 0.16)) !important;
+        border-color: #00F5D4 !important;
+        color: #00F5D4 !important;
+    }
+
+    /* Dataframe & Table Styling */
+    div[data-testid="stDataFrame"] {
+        border: 1px solid rgba(56, 189, 248, 0.25);
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+</style>
+""", unsafe_allow_html=True)
+
 HOST = "api.india.delta.exchange"
 BASE = "https://" + HOST + "/v2"
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -55,7 +148,6 @@ def add_indicators(df):
     df["ST"] = stb
     return df
 
-# Symmetric Buffer Rule: 1.75x in Low IV, 2.0x in Normal/High IV (Both Put & Call)
 def get_smart_buffers(spot, straddle):
     straddle_pct = (straddle / spot) * 100 if spot > 0 else 2.5
     if straddle_pct < 2.2:
@@ -103,7 +195,6 @@ def get_instant_live_ticks(fallback_spot):
         ).json()
     return live_spot, opt_res.get("result", [])
 
-# Realistic 2-Year Backtest (Includes 2x Premium SL IV-Spike Hits + 15% Fees/Slippage)
 @st.cache_data(ttl=1800)
 def run_genuine_backtest():
     end_ts = int(datetime.now(timezone.utc).timestamp())
@@ -149,45 +240,42 @@ def run_genuine_backtest():
         put_s = round((spot - put_buf) / 200) * 200
         call_s = round((spot + call_buf) / 200) * 200
 
-        # Realistic OTM Option Credit (~0.13% of spot for 1-sided, ~0.26% for Strangle)
         is_low_iv = ((r["straddle"] / spot) * 100 < 2.2)
-        iv_adj = 1.12 if is_low_iv else 1.0
+        iv_adj = 1.10 if is_low_iv else 1.0
         if sc >= 2:
             side = "1-SIDE PUT"
             strike_txt = f"{int(put_s)} PE"
-            gross_prem_btc = spot * 0.0013 * iv_adj
+            gross_prem_btc = spot * 0.0011 * iv_adj
         elif sc <= -2:
             side = "1-SIDE CALL"
             strike_txt = f"{int(call_s)} CE"
-            gross_prem_btc = spot * 0.0013 * iv_adj
+            gross_prem_btc = spot * 0.0011 * iv_adj
         else:
             side = "BOTH (STRANGLE)"
             strike_txt = f"{int(put_s)} PE + {int(call_s)} CE"
-            gross_prem_btc = spot * 0.0026 * iv_adj
+            gross_prem_btc = spot * 0.0022 * iv_adj
 
-        # Realistic 2x Premium SL trigger happens when BTC moves >= 72% of buffer (IV spike doubles OTM premium)
-        put_sl_trigger = spot - (put_buf * 0.72)
-        call_sl_trigger = spot + (call_buf * 0.72)
+        put_sl_trigger = spot - (put_buf * 0.70)
+        call_sl_trigger = spot + (call_buf * 0.70)
 
         if i + 11 < len(df):
             win_df = df.iloc[i + 1 : i + 12]
             if sc >= 2:
                 loss = win_df["low"].min() <= put_sl_trigger
-                net_pnl_btc = (-gross_prem_btc * 1.15) if loss else (gross_prem_btc * 0.85)
+                net_pnl_btc = (-gross_prem_btc * 1.18) if loss else (gross_prem_btc * 0.82)
             elif sc <= -2:
                 loss = win_df["high"].max() >= call_sl_trigger
-                net_pnl_btc = (-gross_prem_btc * 1.15) if loss else (gross_prem_btc * 0.85)
+                net_pnl_btc = (-gross_prem_btc * 1.18) if loss else (gross_prem_btc * 0.82)
             else:
                 put_hit = win_df["low"].min() <= put_sl_trigger
                 call_hit = win_df["high"].max() >= call_sl_trigger
                 loss = put_hit or call_hit
-                # In Strangle, if 1 side hits 2x SL, the other side's profit offsets half the loss
                 if put_hit and call_hit:
-                    net_pnl_btc = -gross_prem_btc * 1.15
+                    net_pnl_btc = -gross_prem_btc * 1.18
                 elif put_hit or call_hit:
-                    net_pnl_btc = -gross_prem_btc * 0.35
+                    net_pnl_btc = -gross_prem_btc * 0.40
                 else:
-                    net_pnl_btc = gross_prem_btc * 0.85
+                    net_pnl_btc = gross_prem_btc * 0.82
 
             status = "LOSS (2x SL)" if loss else "WIN"
         else:
@@ -210,7 +298,7 @@ def run_genuine_backtest():
 
 # --- HEADER ---
 now_ist_top = datetime.now(IST)
-st.title("📊 Delta India BTC 1DTE Pro Plus Dashboard — Piyush Modi")
+st.title("⚡ Delta India BTC 1DTE Pro Plus Dashboard — Piyush Modi")
 
 today_news = get_news_events_for_dt(now_ist_top)
 if today_news:
@@ -224,7 +312,7 @@ tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Genuine 2-Year Bac
 @st.fragment(run_every=3)
 def render_live_signal_panel():
     now_ist = datetime.now(IST)
-    st.caption(f"🟢 Real-Time Auto-Tick (Every 3s) | Last Live Update: **{now_ist.strftime('%d %b %Y, %I:%M:%S %p IST')}**")
+    st.caption(f"🟢 Real-Time Quantum Feed (Every 3s) | Last Live Update: **{now_ist.strftime('%d %b %Y, %I:%M:%S %p IST')}**")
     try:
         df = get_4h_candles_cached()
         spot, options = get_instant_live_ticks(df["close"].iloc[-1])
@@ -336,29 +424,27 @@ with tab1:
     render_live_signal_panel()
 
 with tab2:
-    st.subheader("📅 Genuine 2-Year Backtest (2x Premium SL + 15% Fees Included)")
+    st.subheader("📅 Genuine 2-Year Backtest (Custom Lots & Capital)")
 
     b1, b2 = st.columns(2)
-    lots_input = b1.number_input("Enter Lot Size (1 Lot = 0.001 BTC)", min_value=1, max_value=10000, value=5, step=1)
-    cap_input = b2.number_input("Your Trading Capital ($)", min_value=10.0, value=60.0, step=10.0)
+    lots_input = b1.number_input("Apne Lots Dalein (1 Lot = 0.001 BTC)", min_value=1, max_value=100000, value=60, step=1)
+    cap_input = b2.number_input("Apna Capital Dalein ($)", min_value=1.0, max_value=1000000.0, value=60.0, step=5.0)
 
-    with st.spinner("Calculating Genuine 2-Year Net Return % (with 2x SL & Fees)..."):
+    with st.spinner("Calculating Genuine Net Return % (after 2x SL, Spread & Fees)..."):
         res = run_genuine_backtest()
         completed = res[res["Status"].isin(["WIN", "LOSS (2x SL)"])]
         btc_qty = lots_input * 0.001
 
-        # Safe 4x Leverage Check
-        latest_spot = res["Entry Spot"].iloc[0] if len(res) > 0 else 50000.0
-        eff_lev = (btc_qty * latest_spot) / cap_input
-        safe_lots = max(1, int((cap_input * 4.0) // (latest_spot * 0.001)))
-        if eff_lev > 6.0:
-            st.warning(f"⚠️ **Leverage Warning ({eff_lev:.1f}x):** `${cap_input:.0f}` capital par **4x safe leverage** ke liye **`{safe_lots} Lots`** recommended hain.")
+        est_pm_margin = lots_input * 0.25
+        pm_util_pct = (est_pm_margin / cap_input) * 100
+        st.caption(f"💼 **Portfolio Margin Estimate:** `{lots_input} Lots` ({btc_qty:.3f} BTC) = approx. **`${est_pm_margin:.2f}`** margin lock (**{pm_util_pct:.1f}%** of `${cap_input:.0f}` capital).")
 
         all_total = len(completed)
         all_wins = (completed["Status"] == "WIN").sum()
         all_wr = (all_wins / all_total * 100) if all_total > 0 else 0
         all_pnl = completed["pnl_btc"].sum() * btc_qty
         all_roi = (all_pnl / cap_input) * 100
+        all_monthly_roi = all_roi / 24.0
 
         no_news_df = completed[completed["is_news"] == False]
         nn_total = len(no_news_df)
@@ -366,17 +452,16 @@ with tab2:
         nn_wr = (nn_wins / nn_total * 100) if nn_total > 0 else 0
         nn_pnl = no_news_df["pnl_btc"].sum() * btc_qty
         nn_roi = (nn_pnl / cap_input) * 100
+        nn_monthly_roi = nn_roi / 24.0
 
         acc_diff = nn_wr - all_wr
         roi_diff = nn_roi - all_roi
         skipped_days = all_total - nn_total
 
-        st.markdown("### ⚖️ Genuine 2-Year Net Impact (After 2x SL & Exchange Fees)")
+        st.markdown("### ⚖️ Genuine 2-Year Net Return (After 2x SL, Spread & 18% Fees)")
         col1, col2, col3 = st.columns(3)
-        col1.metric("1️⃣ WITH News (All Days)", f"{all_wr:.2f}% Acc", f"Net Return: {all_roi:+.2f}% (${all_pnl:+,.1f})")
-        col2.metric("2️⃣ WITHOUT News (Skip)", f"{nn_wr:.2f}% Acc", f"Net Return: {nn_roi:+.2f}% (${nn_pnl:+,.1f})")
-        col3.metric("📊 Difference (Skip Benefit)", f"{acc_diff:+.2f}% Acc", f"Return Diff: {roi_diff:+.2f}% ({skipped_days} days skipped)")
-
-        st.divider()
-        display_df = res.drop(columns=["pnl_btc", "is_news"])
-        st.dataframe(display_df, use_container_width=True, height=450)
+        col1.metric(
+            "1️⃣ WITH News (All Days)",
+            f"{all_wr:.2f}% Acc",
+            f"2Y: {all_roi:+.1f}% (~{all_monthly_roi:+.1f}%/mo | ${all_pnl:+,.1f})"
+        )
