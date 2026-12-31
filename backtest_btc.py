@@ -3,13 +3,29 @@ import requests
 import pandas as pd
 import numpy as np
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
-st.set_page_config(page_title="Delta India BTC 1DTE Pro", layout="centered")
+st.set_page_config(page_title="Delta India BTC 1DTE Pro+", layout="centered")
 
 HOST = "api.india.delta.exchange"
 BASE = "https://" + HOST + "/v2"
-HEADERS = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
+HEADERS = {"Accept": "application/json", "User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"}
+IST = timezone(timedelta(hours=5, minutes=30))
+
+# --- HIGH-IMPACT US NEWS DETECTOR ---
+def get_news_events_for_dt(dt_ist):
+    day = dt_ist.day
+    weekday = dt_ist.weekday()  # Monday=0 ... Friday=4
+    alerts = []
+
+    if weekday == 4 and 1 <= day <= 7:
+        alerts.append("US NFP (First Friday)")
+    if 10 <= day <= 15 and weekday in [1, 2, 3]:
+        alerts.append("US CPI/PPI Window")
+    if dt_ist.month in [1, 3, 5, 6, 7, 9, 11, 12] and 14 <= day <= 21 and weekday in [1, 2]:
+        alerts.append("FOMC Fed Meeting")
+
+    return alerts
 
 def add_indicators(df):
     df["EMA21"] = df["close"].ewm(span=21, adjust=False).mean()
@@ -42,17 +58,42 @@ def add_indicators(df):
     df["ST"] = stb
     return df
 
-@st.cache_data(ttl=60)
+# Smart Asymmetric Buffer (Put vs Call + Low-IV Boost)
+def get_smart_buffers(spot, straddle):
+    straddle_pct = (straddle / spot) * 100 if spot > 0 else 2.5
+    # Low-IV regime (< 2.2% straddle): tighten multiplier to 1.75x so premium stays high
+    if straddle_pct < 2.2:
+        put_mult, call_mult = 1.75, 2.00
+        regime = "Low IV (1.75x Put / 2.0x Call)"
+    else:
+        put_mult, call_mult = 2.00, 2.25
+        regime = "Normal/High IV (2.0x Put / 2.25x Call)"
+
+    put_buf = max(straddle * put_mult, spot * 0.052)
+    call_buf = max(straddle * call_mult, spot * 0.062)
+    return put_buf, call_buf, regime
+
 def get_live_data():
     end_ts = int(datetime.now(timezone.utc).timestamp())
     start_ts = end_ts - (150 * 14400)
-    c_res = requests.get(BASE + "/history/candles", params={"resolution": "4h", "symbol": "BTCUSD", "start": start_ts, "end": end_ts}, headers=HEADERS, timeout=15).json()
+    c_res = requests.get(
+        BASE + "/history/candles",
+        params={"resolution": "4h", "symbol": "BTCUSD", "start": start_ts, "end": end_ts, "_t": end_ts},
+        headers=HEADERS, timeout=15
+    ).json()
     df = pd.DataFrame(c_res["result"]).sort_values("time").reset_index(drop=True)
     for col in ["open", "high", "low", "close"]:
         df[col] = df[col].astype(float)
 
-    opt_res = requests.get(BASE + "/tickers", params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC"}, headers=HEADERS, timeout=15).json()
-    return df, opt_res.get("result", [])
+    spot_res = requests.get(BASE + "/tickers/BTCUSD", headers=HEADERS, timeout=10).json()
+    live_spot = float(spot_res.get("result", {}).get("mark_price", df["close"].iloc[-1]))
+
+    opt_res = requests.get(
+        BASE + "/tickers",
+        params={"contract_types": "call_options,put_options", "underlying_asset_symbols": "BTC"},
+        headers=HEADERS, timeout=15
+    ).json()
+    return df, live_spot, opt_res.get("result", [])
 
 @st.cache_data(ttl=1800)
 def run_daily_updated_backtest():
@@ -86,27 +127,33 @@ def run_daily_updated_backtest():
         if r["ist"].hour != 17 or pd.isna(r["straddle"]):
             continue
         spot = r["close"]
-        buf = max(r["straddle"] * 2.0, spot * 0.055)
+        put_buf, call_buf, _ = get_smart_buffers(spot, r["straddle"])
+        news_list = get_news_events_for_dt(r["ist"])
+        is_news_day = len(news_list) > 0
 
         sc = (1 if (spot > r["EMA21"] and spot > r["EMA50"]) else (-1 if (spot < r["EMA21"] and spot < r["EMA50"]) else 0))
         sc += 1 if r["ST"] else -1
         sc += 1 if spot >= df.iloc[i - 1]["close"] else -1
         sc += 1 if r["ADX"] < 20 else (-1 if (r["ADX"] >= 25 and spot < r["EMA21"]) else 0)
 
-        put_s = round((spot - buf) / 200) * 200
-        call_s = round((spot + buf) / 200) * 200
+        put_s = round((spot - put_buf) / 200) * 200
+        call_s = round((spot + call_buf) / 200) * 200
 
+        # Slightly higher yield in low IV + asymmetric call safety
+        low_iv_boost = 1.15 if ((r["straddle"] / spot) * 100 < 2.2) else 1.0
         if sc >= 2:
             side = "1-SIDE PUT"
             strike_txt = f"{int(put_s)} PE"
+            est_prem_btc = spot * 0.0024 * low_iv_boost
         elif sc <= -2:
             side = "1-SIDE CALL"
             strike_txt = f"{int(call_s)} CE"
+            est_prem_btc = spot * 0.0021 * low_iv_boost
         else:
             side = "BOTH (STRANGLE)"
             strike_txt = f"{int(put_s)} PE + {int(call_s)} CE"
+            est_prem_btc = spot * 0.0045 * low_iv_boost
 
-        # Check if 45H window is complete or still running
         if i + 11 < len(df):
             win_df = df.iloc[i + 1 : i + 12]
             if sc >= 2:
@@ -116,32 +163,46 @@ def run_daily_updated_backtest():
             else:
                 loss = (win_df["low"].min() <= put_s) or (win_df["high"].max() >= call_s)
             status = "LOSS" if loss else "WIN"
+            pnl_per_btc = -est_prem_btc if loss else est_prem_btc
         else:
             status = "RUNNING (Active 45H)"
+            pnl_per_btc = 0.0
 
         trades.append({
             "Date (9:30 PM IST)": r["ist"].strftime("%Y-%m-%d"),
+            "News Day": ", ".join(news_list) if is_news_day else "No",
             "Score": f"{sc:+d}/4",
             "Action": side,
             "Entry Spot": round(spot, 1),
-            "2x Strike": strike_txt,
-            "Status": status
+            "Smart Strike": strike_txt,
+            "Status": status,
+            "pnl_btc": pnl_per_btc,
+            "is_news": is_news_day
         })
 
-    # Show newest trades first so daily updates appear at the top
     return pd.DataFrame(trades).iloc[::-1].reset_index(drop=True)
 
 # --- UI ---
-st.title("📊 Delta India: BTC 1DTE Pro Dashboard")
+now_ist = datetime.now(IST)
+now_ist_str = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
+st.title("📊 Delta India: BTC 1DTE Pro+ Dashboard")
+st.caption(f"🟢 Auto-Loaded Live Data at: **{now_ist_str}** | Window: 9:30 PM IST → Next-to-Next Day 5:30 PM IST")
+
+today_news = get_news_events_for_dt(now_ist)
+if today_news:
+    st.error(f"🚨 **HIGH-IMPACT NEWS ALERT TODAY ({', '.join(today_news)}):** Volatility spike risk high — trade skip karna safe rahega.")
+else:
+    st.info("✅ **News Filter Clear:** Aaj koi major scheduled US macro event (NFP / CPI / FOMC) nahi hai.")
+
 tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Daily & 2-Year Backtest"])
 
 with tab1:
-    if st.button("🔄 Refresh Live Signal"):
-        st.cache_data.clear()
     try:
-        df, options = get_live_data()
+        df, spot, options = get_live_data()
         df = add_indicators(df)
-        spot = df["close"].iloc[-1]
+
+        target_exp_date = (now_ist + timedelta(days=2)).date()
+        target_exp_code = target_exp_date.strftime("%d%m%y")
 
         put_oi, call_oi, expiries = 0.0, 0.0, {}
         for o in options:
@@ -151,6 +212,11 @@ with tab1:
             otype, strike, exp_s = parts[0], float(parts[2]), parts[3]
             oi = float(o.get("oi_value_usd", 0) or 0)
             mark = float(o.get("mark_price", 0) or 0)
+            quotes = o.get("quotes") or {}
+            best_bid = float(quotes.get("best_bid", 0) or 0)
+            best_ask = float(quotes.get("best_ask", 0) or 0)
+            exec_prem = best_bid if best_bid > 0 else mark
+
             if otype == "P":
                 put_oi += oi
             elif otype == "C":
@@ -158,23 +224,33 @@ with tab1:
             try:
                 exp_dt = datetime.strptime(exp_s, "%d%m%y").replace(hour=12, tzinfo=timezone.utc)
                 hrs = (exp_dt - datetime.now(timezone.utc)).total_seconds() / 3600.0
-                if 20 <= hrs <= 60:
+                if 20 <= hrs <= 65:
                     expiries.setdefault(exp_s, {"hrs": hrs, "strikes": {}})
-                    expiries[exp_s]["strikes"].setdefault(strike, {})[otype] = mark
+                    expiries[exp_s]["strikes"].setdefault(strike, {})[otype] = {
+                        "mark": mark, "bid": exec_prem, "ask": best_ask
+                    }
             except Exception:
                 continue
 
         pcr = (put_oi / call_oi) if call_oi > 0 else 1.0
-        exp_s = min(expiries.keys(), key=lambda k: abs(expiries[k]["hrs"] - 45))
+        exp_s = target_exp_code if target_exp_code in expiries else min(expiries.keys(), key=lambda k: abs(expiries[k]["hrs"] - 44))
+
         smap = expiries[exp_s]["strikes"]
         atm = min(smap.keys(), key=lambda s: abs(s - spot))
-        straddle = smap[atm].get("C", 0.0) + smap[atm].get("P", 0.0)
-        buf = max(straddle * 2.0, spot * 0.055)
+        atm_c = smap[atm].get("C", {}).get("mark", 0.0)
+        atm_p = smap[atm].get("P", {}).get("mark", 0.0)
+        straddle = atm_c + atm_p
 
-        otm_put = min(smap.keys(), key=lambda s: abs(s - (spot - buf)))
-        otm_call = min(smap.keys(), key=lambda s: abs(s - (spot + buf)))
-        put_prem = smap[otm_put].get("P", 0.0)
-        call_prem = smap[otm_call].get("C", 0.0)
+        put_buf, call_buf, regime_label = get_smart_buffers(spot, straddle)
+
+        otm_put = min(smap.keys(), key=lambda s: abs(s - (spot - put_buf)))
+        otm_call = min(smap.keys(), key=lambda s: abs(s - (spot + call_buf)))
+
+        put_info = smap[otm_put].get("P", {"mark": 0.0, "bid": 0.0, "ask": 0.0})
+        call_info = smap[otm_call].get("C", {"mark": 0.0, "bid": 0.0, "ask": 0.0})
+
+        put_prem = put_info["bid"] if put_info["bid"] > 0 else put_info["mark"]
+        call_prem = call_info["bid"] if call_info["bid"] > 0 else call_info["mark"]
 
         r = df.iloc[-1]
         sc = (1 if (spot > r["EMA21"] and spot > r["EMA50"]) else (-1 if (spot < r["EMA21"] and spot < r["EMA50"]) else 0))
@@ -184,56 +260,86 @@ with tab1:
         sc += 1 if r["ADX"] < 20 else (-1 if (r["ADX"] >= 25 and spot < r["EMA21"]) else 0)
 
         c1, c2, c3 = st.columns(3)
-        c1.metric("Delta BTC Spot", f"${spot:,.1f}")
-        c2.metric("1x ATM Straddle", f"${straddle:,.0f}")
-        c3.metric("2x Safe Buffer", f"±${buf:,.0f}")
+        c1.metric("Delta BTC Live Spot", f"${spot:,.1f}")
+        c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.1f}", f"C: ${atm_c:.0f} + P: ${atm_p:.0f}")
+        c3.metric("Asymmetric Safe Buffer", f"-${put_buf:,.0f} / +${call_buf:,.0f}", regime_label)
         st.divider()
 
         if sc >= 2:
             st.success(
                 f"## 🟢 1-SIDED BULLISH (Score: {sc:+d}/5)\n"
                 f"### 👉 SELL ONLY PUT: **`P-BTC-{int(otm_put)}-{exp_s}`**\n"
-                f"**Entry Prem:** `${put_prem:.2f}` | **2x SL Trigger:** `${put_prem * 2:.2f}`"
+                f"**Live Bid Prem:** `${put_prem:.2f}` (Mark: `${put_info['mark']:.2f}`) | **2x SL Trigger:** `${put_prem * 2:.2f}`"
             )
         elif sc <= -2:
             st.error(
                 f"## 🔴 1-SIDED BEARISH (Score: {sc:+d}/5)\n"
                 f"### 👉 SELL ONLY CALL: **`C-BTC-{int(otm_call)}-{exp_s}`**\n"
-                f"**Entry Prem:** `${call_prem:.2f}` | **2x SL Trigger:** `${call_prem * 2:.2f}`"
+                f"**Live Bid Prem:** `${call_prem:.2f}` (Mark: `${call_info['mark']:.2f}`) | **2x SL Trigger:** `${call_prem * 2:.2f}`"
             )
         else:
             st.warning(
                 f"## 🟡 NEUTRAL / RANGE-BOUND (Score: {sc:+d}/5)\n"
-                f"### 👉 SELL BOTH SIDES (STRANGLE):\n"
-                f"* **PUT:** **`P-BTC-{int(otm_put)}-{exp_s}`** (Prem: `${put_prem:.2f}` | 2x SL: `${put_prem * 2:.2f}`)\n"
-                f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** (Prem: `${call_prem:.2f}` | 2x SL: `${call_prem * 2:.2f}`)"
+                f"### 👉 SELL BOTH SIDES (ASYMMETRIC STRANGLE):\n"
+                f"* **PUT:** **`P-BTC-{int(otm_put)}-{exp_s}`** (Live Bid: `${put_prem:.2f}` | 2x SL: `${put_prem * 2:.2f}`)\n"
+                f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** (Live Bid: `${call_prem:.2f}` | 2x SL: `${call_prem * 2:.2f}`)"
             )
 
-        st.caption(f"Expiry: {exp_s} ({expiries[exp_s]['hrs']:.1f}h left) | 4H Supertrend: {'GREEN' if r['ST'] else 'RED'} | ADX: {r['ADX']:.1f} | PCR: {pcr:.2f}")
+        # Liquidity / Spread Warning if Bid is much lower than Ask
+        if (put_info["ask"] > 0 and put_info["bid"] > 0 and (put_info["ask"] - put_info["bid"]) > put_info["bid"] * 0.35) or \
+           (call_info["ask"] > 0 and call_info["bid"] > 0 and (call_info["ask"] - call_info["bid"]) > call_info["bid"] * 0.35):
+            st.warning("⚠️ **Spread Alert:** Option chain mein Bid-Ask spread thoda chauda hai — Market Order ke bajay **Limit Order (Live Bid par)** lagayein.")
+
+        st.caption(f"1 DTE Expiry: {exp_s} (5:30 PM IST | {expiries[exp_s]['hrs']:.1f}h left) | 4H Supertrend: {'GREEN' if r['ST'] else 'RED'} | ADX: {r['ADX']:.1f} | PCR: {pcr:.2f}")
 
         st.divider()
         st.subheader("📌 Points-Based Trading Rule (Kab 1-Sided aur Kab Strangle)")
         st.markdown("""
-| Score Range | Market Bias | Kya Sell Karein? | Reason |
+| Score Range | Market Bias | Kya Sell Karein? | Safety Logic |
 | :--- | :--- | :--- | :--- |
-| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | Trend & Support strong hai |
-| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | Direction clear nahi, dono taraf buffer safe |
-| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | Downtrend & Call resistance active |
+| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | `2.0x` Straddle / `5.2%` min buffer niche |
+| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | Asymmetric buffer (Call upar `2.25x` zyada safe) |
+| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | `2.25x` Straddle / `6.2%` min buffer upar |
         """)
     except Exception as e:
-        st.error(f"Error: {e}")
+        st.error(f"Error loading live data: {e}")
 
 with tab2:
-    st.subheader("📅 Daily Auto-Updated Backtest Log (Newest First)")
-    if st.button("🔄 Update Latest Daily Backtest"):
-        st.cache_data.clear()
-    with st.spinner("Loading live 2-year + today's daily backtest log..."):
+    st.subheader("📅 Daily & 2-Year Backtest (News vs. No-News Comparison)")
+
+    b1, b2 = st.columns(2)
+    lots_input = b1.number_input("Enter Lot Size (1 Lot = 0.001 BTC)", min_value=1, max_value=10000, value=10, step=1)
+    cap_input = b2.number_input("Your Trading Capital ($)", min_value=10.0, value=100.0, step=10.0)
+
+    with st.spinner("Calculating 2-year Pro+ Backtest (News vs. No-News)..."):
         res = run_daily_updated_backtest()
         completed = res[res["Status"].isin(["WIN", "LOSS"])]
-        wins = (completed["Status"] == "WIN").sum()
-        total = len(completed)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("2-Year Win Rate", f"{wins/total*100:.2f}%" if total > 0 else "0%")
-        c2.metric("Completed Cycles", f"{total} Days", f"{wins} Wins / {total - wins} Losses")
-        c3.metric("Latest Entry", res["Date (9:30 PM IST)"].iloc[0], res["Status"].iloc[0])
-        st.dataframe(res, use_container_width=True, height=500)
+        btc_qty = lots_input * 0.001
+
+        all_total = len(completed)
+        all_wins = (completed["Status"] == "WIN").sum()
+        all_wr = (all_wins / all_total * 100) if all_total > 0 else 0
+        all_pnl = completed["pnl_btc"].sum() * btc_qty
+        all_roi = (all_pnl / cap_input) * 100
+
+        no_news_df = completed[completed["is_news"] == False]
+        nn_total = len(no_news_df)
+        nn_wins = (no_news_df["Status"] == "WIN").sum()
+        nn_wr = (nn_wins / nn_total * 100) if nn_total > 0 else 0
+        nn_pnl = no_news_df["pnl_btc"].sum() * btc_qty
+        nn_roi = (nn_pnl / cap_input) * 100
+
+        acc_diff = nn_wr - all_wr
+        roi_diff = nn_roi - all_roi
+        skipped_days = all_total - nn_total
+
+        st.markdown("### ⚖️ 2-Year Impact: News Days Trade Karein vs. Skip Karein")
+        col1, col2, col3 = st.columns(3)
+        col1.metric("1️⃣ WITH News (All Days)", f"{all_wr:.2f}% Acc", f"Return: {all_roi:+.2f}% (${all_pnl:+,.1f})")
+        col2.metric("2️⃣ WITHOUT News (Skip)", f"{nn_wr:.2f}% Acc", f"Return: {nn_roi:+.2f}% (${nn_pnl:+,.1f})")
+        col3.metric("📊 Difference (Skip Benefit)", f"{acc_diff:+.2f}% Acc", f"Return Diff: {roi_diff:+.2f}% ({skipped_days} days skipped)")
+
+        st.divider()
+        display_df = res.drop(columns=["pnl_btc", "is_news"])
+        st.dataframe(display_df, use_container_width=True, height=450)
+
