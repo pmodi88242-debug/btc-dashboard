@@ -10,15 +10,9 @@ st.set_page_config(page_title="Delta India BTC 1DTE Pro Plus Dashboard — Piyus
 # --- HIGH-TECH QUANT TERMINAL CSS THEME ---
 st.markdown("""
 <style>
-    /* Hide Streamlit top red/rainbow bar and clean header */
-    [data-testid="stDecoration"] {
-        display: none !important;
-    }
-    header[data-testid="stHeader"] {
-        background: transparent !important;
-    }
+    [data-testid="stDecoration"] { display: none !important; }
+    header[data-testid="stHeader"] { background: transparent !important; }
 
-    /* Deep Cyber-Slate Gradient + Subtle Tech Grid Background */
     .stApp {
         background-color: #060913;
         background-image: 
@@ -30,7 +24,6 @@ st.markdown("""
         color: #E2E8F0;
     }
 
-    /* Glowing High-Tech Title */
     h1 {
         background: linear-gradient(90deg, #00F5D4 0%, #38BDF8 50%, #818CF8 100%);
         -webkit-background-clip: text;
@@ -39,63 +32,38 @@ st.markdown("""
         letter-spacing: -0.5px;
     }
 
-    /* Glassmorphism Metric Cards */
     div[data-testid="stMetric"] {
-        background: rgba(15, 23, 42, 0.72);
+        background: rgba(15, 23, 42, 0.75);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(56, 189, 248, 0.25);
+        border: 1px solid rgba(56, 189, 248, 0.28);
         border-radius: 14px;
         padding: 14px 16px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-        transition: transform 0.2s ease, border-color 0.2s ease;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     }
-    div[data-testid="stMetric"]:hover {
-        border-color: rgba(0, 245, 212, 0.6);
-        transform: translateY(-2px);
-    }
-    div[data-testid="stMetricLabel"] {
-        color: #94A3B8 !important;
-        font-size: 0.85rem !important;
-        text-transform: uppercase;
-        letter-spacing: 0.6px;
-    }
-    div[data-testid="stMetricValue"] {
-        color: #F8FAFC !important;
-        font-weight: 700 !important;
-    }
+    div[data-testid="stMetricLabel"] { color: #94A3B8 !important; font-size: 0.82rem !important; text-transform: uppercase; }
+    div[data-testid="stMetricValue"] { color: #F8FAFC !important; font-weight: 700 !important; }
 
-    /* High-Tech Alert & Signal Boxes */
     div[data-testid="stAlert"] {
-        background: rgba(15, 23, 42, 0.82) !important;
+        background: rgba(15, 23, 42, 0.85) !important;
         backdrop-filter: blur(12px);
         border-radius: 14px !important;
         border: 1px solid rgba(56, 189, 248, 0.3) !important;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     }
 
-    /* Sleek Neon Tabs */
     button[data-baseweb="tab"] {
-        background: rgba(15, 23, 42, 0.6) !important;
+        background: rgba(15, 23, 42, 0.65) !important;
         border-radius: 10px 10px 0 0 !important;
-        border: 1px solid rgba(56, 189, 248, 0.18) !important;
+        border: 1px solid rgba(56, 189, 248, 0.2) !important;
         color: #94A3B8 !important;
         font-weight: 600 !important;
         padding: 8px 18px !important;
         margin-right: 6px !important;
     }
     button[data-baseweb="tab"][aria-selected="true"] {
-        background: linear-gradient(135deg, rgba(0, 245, 212, 0.16), rgba(56, 189, 248, 0.16)) !important;
+        background: linear-gradient(135deg, rgba(0, 245, 212, 0.18), rgba(56, 189, 248, 0.18)) !important;
         border-color: #00F5D4 !important;
         color: #00F5D4 !important;
-    }
-
-    /* Dataframe & Table Styling */
-    div[data-testid="stDataFrame"] {
-        border: 1px solid rgba(56, 189, 248, 0.25);
-        border-radius: 12px;
-        overflow: hidden;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     }
 </style>
 """, unsafe_allow_html=True)
@@ -148,16 +116,24 @@ def add_indicators(df):
     df["ST"] = stb
     return df
 
-def get_smart_buffers(spot, straddle):
+def get_smart_buffers(spot, straddle, aggressive=False):
     straddle_pct = (straddle / spot) * 100 if spot > 0 else 2.5
-    if straddle_pct < 2.2:
-        mult = 1.75
-        regime = "Low IV (1.75x Put & Call)"
+    if aggressive:
+        if straddle_pct < 2.2:
+            mult = 1.45
+            regime = "High-Yield Low IV (1.45x)"
+        else:
+            mult = 1.65
+            regime = "High-Yield Normal IV (1.65x)"
+        buf = max(straddle * mult, spot * 0.042)
     else:
-        mult = 2.00
-        regime = "Normal/High IV (2.0x Put & Call)"
-
-    buf = max(straddle * mult, spot * 0.052)
+        if straddle_pct < 2.2:
+            mult = 1.75
+            regime = "Balanced Low IV (1.75x)"
+        else:
+            mult = 2.00
+            regime = "Balanced Normal IV (2.0x)"
+        buf = max(straddle * mult, spot * 0.052)
     return buf, buf, regime
 
 @st.cache_data(ttl=180)
@@ -195,8 +171,9 @@ def get_instant_live_ticks(fallback_spot):
         ).json()
     return live_spot, opt_res.get("result", [])
 
+# Genuine 2-Year Backtest (90% Early Take-Profit Exit + 2x Premium SL + Fees)
 @st.cache_data(ttl=1800)
-def run_genuine_backtest():
+def run_genuine_backtest(aggressive=False):
     end_ts = int(datetime.now(timezone.utc).timestamp())
     start_ts = end_ts - (730 * 86400)
     rows, cur_end = [], end_ts
@@ -223,12 +200,13 @@ def run_genuine_backtest():
     df["straddle"] = df["close"] * df["rv"] * np.sqrt(11.25) * 0.80
 
     trades = []
+    base_yield = 0.0018 if aggressive else 0.0011
     for i in range(60, len(df)):
         r = df.iloc[i]
         if r["ist"].hour != 17 or pd.isna(r["straddle"]):
             continue
         spot = r["close"]
-        put_buf, call_buf, _ = get_smart_buffers(spot, r["straddle"])
+        put_buf, call_buf, _ = get_smart_buffers(spot, r["straddle"], aggressive=aggressive)
         news_list = get_news_events_for_dt(r["ist"])
         is_news_day = len(news_list) > 0
 
@@ -241,31 +219,35 @@ def run_genuine_backtest():
         call_s = round((spot + call_buf) / 200) * 200
 
         is_low_iv = ((r["straddle"] / spot) * 100 < 2.2)
-        iv_adj = 1.10 if is_low_iv else 1.0
+        iv_adj = 1.12 if is_low_iv else 1.0
         if sc >= 2:
             side = "1-SIDE PUT"
             strike_txt = f"{int(put_s)} PE"
-            gross_prem_btc = spot * 0.0011 * iv_adj
+            gross_prem_btc = spot * base_yield * iv_adj
         elif sc <= -2:
             side = "1-SIDE CALL"
             strike_txt = f"{int(call_s)} CE"
-            gross_prem_btc = spot * 0.0011 * iv_adj
+            gross_prem_btc = spot * base_yield * iv_adj
         else:
-            side = "BOTH (STRANGLE)"
+            side = "STRANGLE"
             strike_txt = f"{int(put_s)} PE + {int(call_s)} CE"
-            gross_prem_btc = spot * 0.0022 * iv_adj
+            gross_prem_btc = spot * (base_yield * 2.0) * iv_adj
 
+        # 2x Premium SL trigger when BTC moves >= 70% of buffer
         put_sl_trigger = spot - (put_buf * 0.70)
         call_sl_trigger = spot + (call_buf * 0.70)
 
-        if i + 11 < len(df):
-            win_df = df.iloc[i + 1 : i + 12]
+        # 90% Take-Profit exit occurs by 0 DTE afternoon (10 candles = 40H, avoiding final 4H Gamma spike)
+        if i + 10 < len(df):
+            win_df = df.iloc[i + 1 : i + 11]
+            # 90% profit target captures 0.90x of gross credit minus 15% fees/slippage
+            win_net_factor = 0.90 * 0.85
             if sc >= 2:
                 loss = win_df["low"].min() <= put_sl_trigger
-                net_pnl_btc = (-gross_prem_btc * 1.18) if loss else (gross_prem_btc * 0.82)
+                net_pnl_btc = (-gross_prem_btc * 1.18) if loss else (gross_prem_btc * win_net_factor)
             elif sc <= -2:
                 loss = win_df["high"].max() >= call_sl_trigger
-                net_pnl_btc = (-gross_prem_btc * 1.18) if loss else (gross_prem_btc * 0.82)
+                net_pnl_btc = (-gross_prem_btc * 1.18) if loss else (gross_prem_btc * win_net_factor)
             else:
                 put_hit = win_df["low"].min() <= put_sl_trigger
                 call_hit = win_df["high"].max() >= call_sl_trigger
@@ -273,22 +255,23 @@ def run_genuine_backtest():
                 if put_hit and call_hit:
                     net_pnl_btc = -gross_prem_btc * 1.18
                 elif put_hit or call_hit:
-                    net_pnl_btc = -gross_prem_btc * 0.40
+                    net_pnl_btc = -gross_prem_btc * 0.45
                 else:
-                    net_pnl_btc = gross_prem_btc * 0.82
+                    net_pnl_btc = gross_prem_btc * win_net_factor
 
-            status = "LOSS (2x SL)" if loss else "WIN"
+            status = "LOSS (2x SL)" if loss else "WIN (90% TP)"
         else:
-            status = "RUNNING (Active 45H)"
+            status = "RUNNING"
             net_pnl_btc = 0.0
 
         trades.append({
-            "Date (9:30 PM IST)": r["ist"].strftime("%Y-%m-%d"),
-            "News Day": ", ".join(news_list) if is_news_day else "No",
+            "Date": r["ist"].strftime("%Y-%m-%d"),
+            "Month": r["ist"].strftime("%Y-%m"),
+            "News": ", ".join(news_list) if is_news_day else "No",
             "Score": f"{sc:+d}/4",
             "Action": side,
-            "Entry Spot": round(spot, 1),
-            "2x Strike": strike_txt,
+            "Spot": round(spot, 1),
+            "Strike": strike_txt,
             "Status": status,
             "pnl_btc": net_pnl_btc,
             "is_news": is_news_day
@@ -306,13 +289,20 @@ if today_news:
 else:
     st.info("✅ **News Filter Clear:** Aaj koi major scheduled US macro event (NFP / CPI / FOMC) nahi hai.")
 
-tab1, tab2 = st.tabs(["🎯 Live Signal & Points Rule", "📈 Genuine 2-Year Backtest"])
+mode_choice = st.radio(
+    "⚙️ Select Risk & Return Target Mode:",
+    ["🛡️ Balanced Safe Mode (1.75x / 2.0x — High Accuracy)", "🚀 High-Yield 25%–30%/mo Target Mode (1.45x / 1.65x + Compounding)"],
+    horizontal=True
+)
+is_aggressive = "High-Yield" in mode_choice
+
+tab1, tab2 = st.tabs(["🎯 Live Signal & 90% TP Rule", "📈 Daily & 2-Year Backtest + Compounding"])
 
 # --- REAL-TIME 3-SECOND AUTO-TICKING FRAGMENT ---
 @st.fragment(run_every=3)
-def render_live_signal_panel():
+def render_live_signal_panel(agg_mode):
     now_ist = datetime.now(IST)
-    st.caption(f"🟢 Real-Time Quantum Feed (Every 3s) | Last Live Update: **{now_ist.strftime('%d %b %Y, %I:%M:%S %p IST')}**")
+    st.caption(f"🟢 Real-Time Quantum Feed (Every 3s) | Exit Rule: **90% Profit Target (0.10x)** & **2x Stop-Loss** | Tick: **{now_ist.strftime('%I:%M:%S %p IST')}**")
     try:
         df = get_4h_candles_cached()
         spot, options = get_instant_live_ticks(df["close"].iloc[-1])
@@ -358,7 +348,7 @@ def render_live_signal_panel():
         atm_p = smap[atm].get("P", {}).get("live", 0.0)
         straddle = atm_c + atm_p
 
-        put_buf, call_buf, regime_label = get_smart_buffers(spot, straddle)
+        put_buf, call_buf, regime_label = get_smart_buffers(spot, straddle, aggressive=agg_mode)
 
         otm_put = min(smap.keys(), key=lambda s: abs(s - (spot - put_buf)))
         otm_call = min(smap.keys(), key=lambda s: abs(s - (spot + call_buf)))
@@ -379,27 +369,31 @@ def render_live_signal_panel():
         c1, c2, c3 = st.columns(3)
         c1.metric("Delta BTC Live Spot", f"${spot:,.2f}")
         c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.2f}", f"C: ${atm_c:.2f} + P: ${atm_p:.2f}")
-        c3.metric("2x Strike Buffer", f"±${put_buf:,.0f}", regime_label)
+        c3.metric("Strike Safe Buffer", f"±${put_buf:,.0f}", regime_label)
         st.divider()
 
         if sc >= 2:
             st.success(
                 f"## 🟢 1-SIDED BULLISH (Score: {sc:+d}/5)\n"
                 f"### 👉 SELL ONLY PUT: **`P-BTC-{int(otm_put)}-{exp_s}`**\n"
-                f"**Live Bid Prem:** `${put_prem:.2f}` (Mark: `${put_info['mark']:.2f}`) | **2x SL Trigger:** `${put_prem * 2:.2f}`"
+                f"* **Sell Entry (Live Bid):** **`${put_prem:.2f}`** *(Mark: `${put_info['mark']:.2f}`)*\n"
+                f"* **🎯 90% Profit Target (Limit Buy):** **`${put_prem * 0.10:.2f}`**\n"
+                f"* **🛑 2x Stop-Loss Trigger:** **`${put_prem * 2.0:.2f}`**"
             )
         elif sc <= -2:
             st.error(
                 f"## 🔴 1-SIDED BEARISH (Score: {sc:+d}/5)\n"
                 f"### 👉 SELL ONLY CALL: **`C-BTC-{int(otm_call)}-{exp_s}`**\n"
-                f"**Live Bid Prem:** `${call_prem:.2f}` (Mark: `${call_info['mark']:.2f}`) | **2x SL Trigger:** `${call_prem * 2:.2f}`"
+                f"* **Sell Entry (Live Bid):** **`${call_prem:.2f}`** *(Mark: `${call_info['mark']:.2f}`)*\n"
+                f"* **🎯 90% Profit Target (Limit Buy):** **`${call_prem * 0.10:.2f}`**\n"
+                f"* **🛑 2x Stop-Loss Trigger:** **`${call_prem * 2.0:.2f}`**"
             )
         else:
             st.warning(
                 f"## 🟡 NEUTRAL / RANGE-BOUND (Score: {sc:+d}/5)\n"
                 f"### 👉 SELL BOTH SIDES (STRANGLE):\n"
-                f"* **PUT:** **`P-BTC-{int(otm_put)}-{exp_s}`** (Live Bid: `${put_prem:.2f}` | 2x SL: `${put_prem * 2:.2f}`)\n"
-                f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** (Live Bid: `${call_prem:.2f}` | 2x SL: `${call_prem * 2:.2f}`)"
+                f"* **PUT:** **`P-BTC-{int(otm_put)}-{exp_s}`** → Entry: **`${put_prem:.2f}`** | 🎯 90% TP: **`${put_prem * 0.10:.2f}`** | 🛑 2x SL: **`${put_prem * 2.0:.2f}`**\n"
+                f"* **CALL:** **`C-BTC-{int(otm_call)}-{exp_s}`** → Entry: **`${call_prem:.2f}`** | 🎯 90% TP: **`${call_prem * 0.10:.2f}`** | 🛑 2x SL: **`${call_prem * 2.0:.2f}`**"
             )
 
         if (put_info["ask"] > 0 and put_info["bid"] > 0 and (put_info["ask"] - put_info["bid"]) > put_info["bid"] * 0.35) or \
@@ -409,59 +403,38 @@ def render_live_signal_panel():
         st.caption(f"1 DTE Expiry: {exp_s} (5:30 PM IST | {expiries[exp_s]['hrs']:.1f}h left) | 4H Supertrend: {'GREEN' if r['ST'] else 'RED'} | ADX: {r['ADX']:.1f} | PCR: {pcr:.2f}")
 
         st.divider()
-        st.subheader("📌 Points-Based Trading Rule (Kab 1-Sided aur Kab Strangle)")
+        st.subheader("📌 Points-Based Trading & 90% Exit Rule")
         st.markdown("""
-| Score Range | Market Bias | Kya Sell Karein? | Multiplier Logic |
+| Score Range | Market Bias | Kya Sell Karein? | Target & Stop-Loss Rule |
 | :--- | :--- | :--- | :--- |
-| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | `1.75x` (Low IV) / `2.0x` (Normal IV) niche |
-| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | Dono side `1.75x` (Low IV) / `2.0x` (Normal IV) |
-| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | `1.75x` (Low IV) / `2.0x` (Normal IV) upar |
+| **`+2` se `+5`** | Strong Bullish | **Sirf 1-Sided PUT Sell** | 🎯 **90% Profit (`0.10x`)** par exit | 🛑 **2x Prem** par SL |
+| **`-1`, `0`, `+1`** | Neutral / Choppy | **Dono Side (STRANGLE) Sell** | 🎯 **90% Profit (`0.10x`)** par exit | 🛑 **2x Prem** par SL |
+| **`-2` se `-5`** | Strong Bearish | **Sirf 1-Sided CALL Sell** | 🎯 **90% Profit (`0.10x`)** par exit | 🛑 **2x Prem** par SL |
         """)
     except Exception as e:
         st.error(f"Live feed reconnecting... ({e})")
 
 with tab1:
-    render_live_signal_panel()
+    render_live_signal_panel(is_aggressive)
 
 with tab2:
-    st.subheader("📅 Genuine 2-Year Backtest (Custom Lots & Capital)")
+    st.subheader("📅 Genuine 2-Year Backtest (90% TP Exit + 2x SL + Compounding)")
 
     b1, b2 = st.columns(2)
-    lots_input = b1.number_input("Apne Lots Dalein (1 Lot = 0.001 BTC)", min_value=1, max_value=100000, value=60, step=1)
-    cap_input = b2.number_input("Apna Capital Dalein ($)", min_value=1.0, max_value=1000000.0, value=60.0, step=5.0)
+    lots_input = b1.number_input("Starting Lot Size (1 Lot = 0.001 BTC)", min_value=1, max_value=100000, value=60, step=1)
+    cap_input = b2.number_input("Starting Capital ($)", min_value=1.0, max_value=1000000.0, value=60.0, step=5.0)
 
-    with st.spinner("Calculating Genuine Net Return % (after 2x SL, Spread & Fees)..."):
-        res = run_genuine_backtest()
-        completed = res[res["Status"].isin(["WIN", "LOSS (2x SL)"])]
+    st.markdown("#### 🔄 Har Mahine Capital, Lots & Profit Add-On Box")
+    m1, m2, m3 = st.columns(3)
+    monthly_add_usd = m1.number_input("Har Mahine Extra $ Add Karein", min_value=0.0, max_value=100000.0, value=20.0, step=5.0)
+    monthly_add_lots = m2.number_input("Har Mahine Extra Lots Badhayein", min_value=0, max_value=10000, value=20, step=5)
+    reinvest_profit = m3.checkbox("Profit ko bhi Capital & Lots mein Auto-Add karein", value=True)
+
+    with st.spinner("Calculating Genuine 90% TP Backtest & 24-Month Compounding..."):
+        res = run_genuine_backtest(aggressive=is_aggressive)
+        completed = res[res["Status"].isin(["WIN (90% TP)", "LOSS (2x SL)"])].copy()
         btc_qty = lots_input * 0.001
-
-        est_pm_margin = lots_input * 0.25
-        pm_util_pct = (est_pm_margin / cap_input) * 100
-        st.caption(f"💼 **Portfolio Margin Estimate:** `{lots_input} Lots` ({btc_qty:.3f} BTC) = approx. **`${est_pm_margin:.2f}`** margin lock (**{pm_util_pct:.1f}%** of `${cap_input:.0f}` capital).")
+        res["Day P&L ($)"] = (res["pnl_btc"] * btc_qty).round(2)
 
         all_total = len(completed)
-        all_wins = (completed["Status"] == "WIN").sum()
-        all_wr = (all_wins / all_total * 100) if all_total > 0 else 0
-        all_pnl = completed["pnl_btc"].sum() * btc_qty
-        all_roi = (all_pnl / cap_input) * 100
-        all_monthly_roi = all_roi / 24.0
-
-        no_news_df = completed[completed["is_news"] == False]
-        nn_total = len(no_news_df)
-        nn_wins = (no_news_df["Status"] == "WIN").sum()
-        nn_wr = (nn_wins / nn_total * 100) if nn_total > 0 else 0
-        nn_pnl = no_news_df["pnl_btc"].sum() * btc_qty
-        nn_roi = (nn_pnl / cap_input) * 100
-        nn_monthly_roi = nn_roi / 24.0
-
-        acc_diff = nn_wr - all_wr
-        roi_diff = nn_roi - all_roi
-        skipped_days = all_total - nn_total
-
-        st.markdown("### ⚖️ Genuine 2-Year Net Return (After 2x SL, Spread & 18% Fees)")
-        col1, col2, col3 = st.columns(3)
-        col1.metric(
-            "1️⃣ WITH News (All Days)",
-            f"{all_wr:.2f}% Acc",
-            f"2Y: {all_roi:+.1f}% (~{all_monthly_roi:+.1f}%/mo | ${all_pnl:+,.1f})"
-        )
+        all_wins = (completed["Status"] == "WIN (90% TP)").sum()
