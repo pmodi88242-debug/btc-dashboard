@@ -5,7 +5,7 @@ import numpy as np
 import time
 from datetime import datetime, timezone, timedelta
 import json
-import base64zzzz
+import base64
 
 GITHUB_REPO = "pmodi88242-debug/btc-dashboard"
 GH_API_BASE = "https://" + "api." + "github.com" + "/repos/"
