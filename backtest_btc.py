@@ -16,7 +16,7 @@ from sklearn.svm import SVC
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
 
-st.set_page_config(page_title="Delta BTC 1DTE 90.5% AI + Telegram — Piyush Modi", layout="centered")
+st.set_page_config(page_title="Piyush Modi — Delta BTC 1DTE 90.5% AI Pro", layout="centered")
 
 st.markdown("""
 <style>
@@ -56,14 +56,10 @@ HOST = "api.india.delta.exchange"
 BASE = "https://" + HOST + "/v2"
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# PROVEN 90.48% WINNING PARAMETERS
 DEFAULT_CAPITAL = 75.0
 START_LOTS = 50
 AI_WIN_PROB_MIN = 0.82
 
-# ==========================================
-# TELEGRAM ALERT ENGINE
-# ==========================================
 def send_telegram_message(bot_token, chat_id, text_msg):
     if not bot_token or not chat_id:
         return False, "Bot Token ya Chat ID missing hai."
@@ -86,7 +82,6 @@ default_chat = str(st.secrets.get("TG_CHAT_ID", "")) if "TG_CHAT_ID" in st.secre
 
 tg_token = st.sidebar.text_input("Telegram Bot Token", value=default_token, type="password")
 tg_chat_id = st.sidebar.text_input("Telegram Chat ID", value=default_chat)
-
 tg_auto_enabled = st.sidebar.checkbox("🔔 Auto-Send at 10:00–10:30 PM IST", value=True)
 st.sidebar.caption("Tip: Dashboard ko raat 10:00–10:30 PM IST par khula rakhein, din mein sirf ek baar automatic Telegram alert jayega.")
 
@@ -223,7 +218,6 @@ def train_6model_1sided_ai(train_df):
     )
     ensemble_6.fit(X, y)
     return ensemble_6
-
 def get_ai_win_probability(ensemble_6, r, dir_side, sc):
     feat = {col: float(r[col]) for col in AI_META_FEATURES if col not in ["DIR_SIDE", "BASE_SC"]}
     feat["DIR_SIDE"] = float(dir_side)
@@ -296,7 +290,7 @@ def run_1yr_additive_backtest():
     trades = []
     base_yield = 0.0011
 
-    for i in range(1, len(test_df) - 11):
+    for i in range(1, len(test_df)):
         r = test_df.iloc[i]
         if r["ist"].hour != 21 or pd.isna(r["straddle"]): continue
         if len(get_news_events_for_dt(r["ist"])) > 0: continue
@@ -306,23 +300,50 @@ def run_1yr_additive_backtest():
         if abs(sc) < 2: continue
 
         dir_side = 1 if sc >= 2 else -1
+        ai_win_prob = get_ai_win_probability(ai_meta, r, dir_side, sc)
+        if ai_win_prob < AI_WIN_PROB_MIN: continue
+
         put_buf, call_buf, _ = get_smart_buffers(spot, r["straddle"])
         put_s = round((spot - put_buf) / 200) * 200
         call_s = round((spot + call_buf) / 200) * 200
         iv_adj = 1.12 if ((r["straddle"] / spot) * 100 < 2.2) else 1.0
 
         put_sl, call_sl = spot - (put_buf * 0.70), spot + (call_buf * 0.70)
-        win_df = test_df.iloc[i + 1 : i + 11]
-        is_loss = False
-        for _, c_row in win_df.iterrows():
-            if dir_side == 1 and c_row["low"] <= put_sl: is_loss = True; break
-            elif dir_side == -1 and c_row["high"] >= call_sl: is_loss = True; break
+        entry_ist = r["ist"] + timedelta(minutes=45)
+        exp_date = (entry_ist + timedelta(hours=43, minutes=15)).date()
 
-        ai_win_prob = get_ai_win_probability(ai_meta, r, dir_side, sc)
-        if ai_win_prob < AI_WIN_PROB_MIN: continue
+        if i + 10 < len(test_df):
+            win_df = test_df.iloc[i + 1 : i + 11]
+            is_loss = False
+            hit_candle_time = None
 
-        gross_prem_btc = spot * base_yield * iv_adj
-        pnl_per_lot = ((-gross_prem_btc * 1.18) if is_loss else (gross_prem_btc * 0.90 * 0.85)) * 0.001
+            for _, c_row in win_df.iterrows():
+                c_close_ist = c_row["ist"] + timedelta(hours=4)
+                if dir_side == 1 and c_row["low"] <= put_sl:
+                    is_loss = True
+                    hit_candle_time = c_close_ist
+                    break
+                elif dir_side == -1 and c_row["high"] >= call_sl:
+                    is_loss = True
+                    hit_candle_time = c_close_ist
+                    break
+
+            gross_prem_btc = spot * base_yield * iv_adj
+            if is_loss:
+                dte_tag = "0 DTE" if hit_candle_time.date() == exp_date else "1 DTE"
+                exit_time_str = f"{dte_tag} | {hit_candle_time.strftime('%d-%b %I:%M %p')}"
+                pnl_per_lot = (-gross_prem_btc * 1.18) * 0.001
+                status = "LOSS (2x SL)"
+            else:
+                tp_time = win_df.iloc[-1]["ist"] + timedelta(hours=4)
+                dte_tag = "0 DTE" if tp_time.date() == exp_date else "1 DTE"
+                exit_time_str = f"{dte_tag} | {tp_time.strftime('%d-%b %I:%M %p')}"
+                pnl_per_lot = (gross_prem_btc * 0.90 * 0.85) * 0.001
+                status = "WIN (90% TP)"
+        else:
+            status = "RUNNING"
+            exit_time_str = "Active (In Trade)"
+            pnl_per_lot = 0.0
 
         trades.append({
             "Date": r["ist"].strftime("%Y-%m-%d"),
@@ -331,14 +352,15 @@ def run_1yr_additive_backtest():
             "Regime": "Sideways → Bullish" if dir_side == 1 else "Sideways → Bearish",
             "Action": "SELL PUT" if dir_side == 1 else "SELL CALL",
             "Strike": f"{int(put_s)} PE" if dir_side == 1 else f"{int(call_s)} CE",
-            "Status": "LOSS (2x SL)" if is_loss else "WIN (90% TP)",
+            "Status": status,
+            "Exit Time (IST)": exit_time_str,
             "pnl_per_lot": pnl_per_lot
         })
 
     return pd.DataFrame(trades)
 
 now_ist_top = datetime.now(IST)
-st.title("🚀 Delta BTC 1DTE — 90.5% AI + Telegram Alert")
+st.title("🚀 Piyush Modi — Delta BTC 1DTE 90.5% AI Pro")
 
 today_news = get_news_events_for_dt(now_ist_top)
 if today_news:
@@ -346,7 +368,7 @@ if today_news:
 else:
     st.info("✅ **10:00–10:30 PM IST Proven 90.5% Setup:** Pure 1-Sided (`50 Lots Start + Monthly Additive Lots`) | **90% TP / 2x SL**")
 
-tab1, tab2 = st.tabs(["🎯 Live 10:30 PM Signal & Telegram", "📈 Monthly Lot Add + Profit Reinvest ($75)"])
+tab1, tab2 = st.tabs(["🎯 Live 10:30 PM Signal & Telegram", "📈 Monthly Accuracy, Return % & Exit Time"])
 
 @st.fragment(run_every=3)
 def render_live_signal():
@@ -412,10 +434,10 @@ def render_live_signal():
         tg_payload = ""
 
         if news_today:
-            tg_payload = f"🚨 *DELTA BTC 1DTE ALERT ({today_str})*\nSpot: `${spot:,.2f}`\nStatus: *SKIP TODAY (News: {', '.join(news_today)})*"
+            tg_payload = f"🚨 *PIYUSH MODI — BTC 1DTE ALERT ({today_str})*\nSpot: `${spot:,.2f}`\nStatus: *SKIP TODAY (News: {', '.join(news_today)})*"
         elif abs(sc) < 2:
             st.warning(f"## 🟡 CHOPPY MARKET (Score: {sc:+d}/5)\n### 👉 **NO TRADE TODAY** — Sirf clear 1-Sided signal par hi entry leni hai.")
-            tg_payload = f"🟡 *DELTA BTC 1DTE ALERT ({today_str})*\nSpot: `${spot:,.2f}` | Score: `{sc:+d}/5`\nStatus: *NO TRADE TODAY (Choppy Market)*"
+            tg_payload = f"🟡 *PIYUSH MODI — BTC 1DTE ALERT ({today_str})*\nSpot: `${spot:,.2f}` | Score: `{sc:+d}/5`\nStatus: *NO TRADE TODAY (Choppy Market)*"
         else:
             dir_side = 1 if sc >= 2 else -1
             ai_win_prob = get_ai_win_probability(ai_meta, r, dir_side, sc)
@@ -423,12 +445,12 @@ def render_live_signal():
 
             if ai_win_prob < AI_WIN_PROB_MIN:
                 st.error(f"## 🛑 6-MODEL AI TRAP BLOCKED (Win Prob: {ai_win_prob*100:.1f}% < 82%)\n### 👉 **SKIP TRADE TODAY** — AI ne SL hit hone ka risk detect kiya hai.")
-                tg_payload = f"🛑 *DELTA BTC 1DTE ALERT ({today_str})*\nSpot: `${spot:,.2f}` | AI Win Prob: `{ai_win_prob*100:.1f}%`\nStatus: *AI TRAP BLOCKED — SKIP TODAY*"
+                tg_payload = f"🛑 *PIYUSH MODI — BTC 1DTE ALERT ({today_str})*\nSpot: `${spot:,.2f}` | AI Win Prob: `{ai_win_prob*100:.1f}%`\nStatus: *AI TRAP BLOCKED — SKIP TODAY*"
             elif dir_side == 1:
                 est_p = put_prem * 0.90 * btc_qty
                 st.success(f"## 🟢 SIDEWAYS → BULLISH | AI WIN PROB: {ai_win_prob*100:.1f}%\n### 👉 SELL **{live_lots} LOTS** PUT: **`P-BTC-{int(otm_put)}-{exp_s}`**\n* **Entry:** **`${put_prem:.2f}`** | **🎯 90% TP:** **`${put_prem*0.10:.2f}`** (~+${est_p:.2f}) | **🛑 2x SL:** **`${put_prem*2:.2f}`**")
                 tg_payload = (
-                    f"🟢 *SIDEWAYS → BULLISH (AI: {ai_win_prob*100:.1f}%)*\n"
+                    f"🟢 *PIYUSH MODI — SIDEWAYS → BULLISH (AI: {ai_win_prob*100:.1f}%)*\n"
                     f"Spot: `${spot:,.2f}` | Expiry: `{exp_s}`\n"
                     f"👉 *SELL {live_lots} LOTS PUT:* `P-BTC-{int(otm_put)}-{exp_s}`\n"
                     f"• Entry (Bid): `${put_prem:.2f}`\n"
@@ -439,7 +461,7 @@ def render_live_signal():
                 est_p = call_prem * 0.90 * btc_qty
                 st.error(f"## 🔴 SIDEWAYS → BEARISH | AI WIN PROB: {ai_win_prob*100:.1f}%\n### 👉 SELL **{live_lots} LOTS** CALL: **`C-BTC-{int(otm_call)}-{exp_s}`**\n* **Entry:** **`${call_prem:.2f}`** | **🎯 90% TP:** **`${call_prem*0.10:.2f}`** (~+${est_p:.2f}) | **🛑 2x SL:** **`${call_prem*2:.2f}`**")
                 tg_payload = (
-                    f"🔴 *SIDEWAYS → BEARISH (AI: {ai_win_prob*100:.1f}%)*\n"
+                    f"🔴 *PIYUSH MODI — SIDEWAYS → BEARISH (AI: {ai_win_prob*100:.1f}%)*\n"
                     f"Spot: `${spot:,.2f}` | Expiry: `{exp_s}`\n"
                     f"👉 *SELL {live_lots} LOTS CALL:* `C-BTC-{int(otm_call)}-{exp_s}`\n"
                     f"• Entry (Bid): `${call_prem:.2f}`\n"
@@ -447,7 +469,6 @@ def render_live_signal():
                     f"• 🛑 2x SL: `${call_prem*2:.2f}`"
                 )
 
-        # Manual Test Button + Automatic 10:00-10:30 PM IST Trigger
         col_tg1, col_tg2 = st.columns([1, 2])
         if col_tg1.button("📲 Send Telegram Alert Now"):
             ok, info = send_telegram_message(tg_token, tg_chat_id, tg_payload)
@@ -469,7 +490,7 @@ with tab1:
     render_live_signal()
 
 with tab2:
-    st.subheader("📈 1-Year Additive Lot Scaling + Profit Reinvestment")
+    st.subheader("📈 1-Year Monthly Accuracy, Return % & Exit Timestamps")
     p1, p2, p3 = st.columns(3)
     start_lots_in = p1.number_input("Month 1 Starting Lots", min_value=10, max_value=10000, value=50, step=5)
     add_lots_per_mo = p2.number_input("Har Mahine Kitne Lots Add Karein (+)", min_value=0, max_value=5000, value=25, step=5)
@@ -477,8 +498,9 @@ with tab2:
 
     try:
         res_df = run_1yr_additive_backtest()
-        total_t = len(res_df)
-        wins = (res_df["Status"] == "WIN (90% TP)").sum()
+        completed_df = res_df[res_df["Status"].isin(["WIN (90% TP)", "LOSS (2x SL)"])].copy()
+        total_t = len(completed_df)
+        wins = (completed_df["Status"] == "WIN (90% TP)").sum()
         acc = (wins / total_t * 100) if total_t > 0 else 0
 
         months = sorted(res_df["Month"].unique())
@@ -487,16 +509,23 @@ with tab2:
         peak_c = DEFAULT_CAPITAL
         max_dd_usd, max_dd_pct = 0.0, 0.0
         m_rows = []
+        month_lot_map = {}
 
         for idx, m in enumerate(months):
             active_lots = start_lots_in + (idx * add_lots_per_mo)
+            month_lot_map[m] = active_lots
             if idx > 0 and extra_usd_per_mo > 0:
                 cur_cap += extra_usd_per_mo
                 total_dep += extra_usd_per_mo
 
+            m_start_cap = cur_cap
             m_df = res_df[res_df["Month"] == m]
+            m_comp = m_df[m_df["Status"].isin(["WIN (90% TP)", "LOSS (2x SL)"])]
+            m_wins = (m_comp["Status"] == "WIN (90% TP)").sum()
+            m_acc = (m_wins / len(m_comp) * 100) if len(m_comp) > 0 else 0.0
+
             m_pnl = 0.0
-            for _, tr in m_df.iterrows():
+            for _, tr in m_comp.iterrows():
                 t_pnl = tr["pnl_per_lot"] * active_lots
                 cur_cap = max(5.0, cur_cap + t_pnl)
                 m_pnl += t_pnl
@@ -506,11 +535,13 @@ with tab2:
                 if dd_p > max_dd_pct:
                     max_dd_pct, max_dd_usd = dd_p, dd_u
 
+            m_ret_pct = (m_pnl / m_start_cap * 100) if m_start_cap > 0 else 0.0
             m_rows.append({
                 "Month": m,
                 "Active Lots": active_lots,
-                "Trades": len(m_df),
-                "Wins": (m_df["Status"] == "WIN (90% TP)").sum(),
+                "Trades": len(m_comp),
+                "Win Acc %": f"{m_acc:.1f}% ({m_wins}/{len(m_comp)})",
+                "Month Return %": f"{m_ret_pct:+.1f}%",
                 "Month Profit ($)": round(m_pnl, 2),
                 "Ending Balance ($)": round(cur_cap, 2)
             })
@@ -525,10 +556,14 @@ with tab2:
         c3.metric("📈 1-Year Total ROI", f"{net_roi:+.1f}%", f"Start {start_lots_in}L → End {active_lots}L")
         c4.metric("📉 Max Drawdown", f"-${max_dd_usd:.2f}", f"-{max_dd_pct:.1f}% Peak Dip")
 
-        st.markdown("### 📅 Month-by-Month Growth Table (Profit Auto-Added to Capital)")
-        st.dataframe(comp_table, use_container_width=True, hide_index=True)
+        st.markdown("### 📅 Month-by-Month Accuracy % & Return % Table")
+        st.dataframe(comp_table, width="stretch", hide_index=True)
 
-        st.markdown("### 🧾 Recent 15 AI Trades")
-        st.dataframe(res_df[["Date", "AI_Win%", "Regime", "Action", "Strike", "Status"]].iloc[::-1].head(15), use_container_width=True, hide_index=True)
+        res_df["Lots"] = res_df["Month"].map(month_lot_map)
+        res_df["Trade PnL ($)"] = (res_df["pnl_per_lot"] * res_df["Lots"]).round(2)
+
+        st.markdown("### 🧾 Recent 20 AI Trades (Exact 90% TP / 2x SL Exit Time IST)")
+        display_cols = ["Date", "AI_Win%", "Regime", "Action", "Strike", "Lots", "Status", "Exit Time (IST)", "Trade PnL ($)"]
+        st.dataframe(res_df[display_cols].iloc[::-1].head(20), width="stretch", hide_index=True)
     except Exception as e:
-        st.error(f"Backtest error: {e}")
+        st.error(f"Backtest error: {e}")   
