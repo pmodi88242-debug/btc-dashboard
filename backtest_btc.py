@@ -8,7 +8,7 @@ import json
 import base64
 
 GITHUB_REPO = "pmodi88242-debug/btc-dashboard"
-GH_API_BASE = "https://" + "github.com" + "/repos/"
+GH_API_BASE = "https://" + "api." + "github.com" + "/repos/"
 
 def load_saved_settings():
     default_cfg = {"margin_usd": 75.0, "total_lots": 50, "aggressive": False}
