@@ -81,8 +81,12 @@ def send_telegram_message(bot_token, chat_id, text_msg):
         return False, str(e)
 
 st.sidebar.header("📲 Telegram Auto-Alert Settings")
-tg_token = st.sidebar.text_input("Telegram Bot Token", type="password", placeholder="7812345678:AAH...")
-tg_chat_id = st.sidebar.text_input("Telegram Chat ID", placeholder="123456789")
+default_token = st.secrets.get("TG_BOT_TOKEN", "") if "TG_BOT_TOKEN" in st.secrets else ""
+default_chat = str(st.secrets.get("TG_CHAT_ID", "")) if "TG_CHAT_ID" in st.secrets else ""
+
+tg_token = st.sidebar.text_input("Telegram Bot Token", value=default_token, type="password")
+tg_chat_id = st.sidebar.text_input("Telegram Chat ID", value=default_chat)
+
 tg_auto_enabled = st.sidebar.checkbox("🔔 Auto-Send at 10:00–10:30 PM IST", value=True)
 st.sidebar.caption("Tip: Dashboard ko raat 10:00–10:30 PM IST par khula rakhein, din mein sirf ek baar automatic Telegram alert jayega.")
 
