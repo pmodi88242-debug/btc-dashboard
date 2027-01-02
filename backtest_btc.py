@@ -48,7 +48,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def send_telegram_alert(bot_token, chat_id, message_text):
     if not bot_token or not chat_id:
         return False, "Bot Token ya Chat ID khali hai."
-    url = f"https://telegram.org{bot_token.strip()}/sendMessage"
+    url = "https://telegram.org" + bot_token.strip() + "/sendMessage"
     try:
         resp = requests.post(
             url,
@@ -323,7 +323,9 @@ with st.expander("📲 Telegram Alert Setup (Auto 10:30 PM IST & Instant Signal)
     tg_chat_id = tg_c2.text_input("Telegram Chat ID (@userinfobot)", value=str(st.secrets.get("TG_CHAT_ID", "")))
     
     tg_auto_1030 = st.checkbox("⏰ Roz Raat 10:30 PM IST par Telegram par Auto-Alert bhejein (Jab Dashboard khula ho)", value=True)
-    send_now_btn = st.button("🚀 Send Current Live Signal to Telegram Now")
+    send_now_btn = False
+    if st.button("🚀 Send Current Live Signal to Telegram Now"):
+        st.session_state["tg_manual_fire"] = True
 
 today_news = get_news_events_for_dt(now_ist_top)
 if today_news:
@@ -463,12 +465,18 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
                 f"{news_tag}"
             )
 
-        if manual_trigger:
+        if st.session_state.get("tg_manual_fire", False):
+            st.session_state["tg_manual_fire"] = False
             ok, status_msg = send_telegram_alert(bot_token, chat_id, tg_msg)
             if ok:
-                st.toast("✅ Telegram par Live Signal bhej diya gaya!", icon="📲")
+                st.success("✅ Telegram par Live Signal bhej diya gaya hai!")
             else:
-                st.error(f"Telegram Alert Failed: {status_msg}")
+                st.error(f"❌ Telegram Alert Failed: {status_msg}")
+            
+            
+                
+            
+    
 
         today_key = now_ist.strftime("%Y-%m-%d")
         if auto_1030 and bot_token and chat_id:
