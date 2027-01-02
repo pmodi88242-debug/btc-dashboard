@@ -48,7 +48,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def send_telegram_alert(bot_token, chat_id, message_text):
     if not bot_token or not chat_id:
         return False, "Bot Token ya Chat ID khali hai."
-    url = "https://telegram.org" + bot_token.strip() + "/sendMessage"
+    url = "https://" + "api.telegram.org/bot" + bot_token.strip() + "/sendMessage"
     try:
         resp = requests.post(
             url,
