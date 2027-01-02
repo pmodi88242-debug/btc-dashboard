@@ -1,0 +1,22 @@
+name: Daily 1030PM IST Delta BTC Signal
+on:
+  schedule:
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-signal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests pandas numpy
+      - name: Run 10:30 PM Signal Bot
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          MARGIN_USD: "75.0"
+          AGGRESSIVE_MODE: "false"
+        run: python daily_1030pm_bot.py
