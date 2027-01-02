@@ -303,14 +303,27 @@ def run_genuine_backtest_2yr_1030pm(aggressive=False, days=730):
         put_sl, call_sl = spot - (put_buf * 0.70), spot + (call_buf * 0.70)
         exp_date = (r["ist"] + timedelta(hours=20)).date()
 
+                exp_date = (r["ist"] + timedelta(hours=20)).date()
+
         if i + 5 <= len(df):
             win_df = df.iloc[i : i + 5]
             win_net_factor = 0.90 * 0.85
             hit_candle_time = None
             put_hit, call_hit = False, False
 
-            for _, c_row in win_df.iterrows():
+            for step_idx, (_, c_row) in enumerate(win_df.iterrows()):
                 c_close_ist = c_row["ist"] + timedelta(hours=4)
+                sl_ratio = 0.40 if step_idx < 3 else 0.50
+                put_sl = spot - min(put_buf * sl_ratio, 1200.0)
+                call_sl = spot + min(call_buf * sl_ratio, 1200.0)
+
+            
+            
+            
+            
+
+            
+                
                 if sc >= 2:
                     if c_row["low"] <= put_sl:
                         put_hit = True
