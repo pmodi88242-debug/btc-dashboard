@@ -8,11 +8,12 @@ import json
 import base64
 
 GITHUB_REPO = "pmodi88242-debug/btc-dashboard"
+GH_API_BASE = "https://" + "api." + "github.com"
 
 def load_saved_settings():
     default_cfg = {"margin_usd": 75.0, "total_lots": 50, "aggressive": False}
     try:
-        r = requests.get("https://" + "github.com" + GITHUB_REPO + "/contents/user_config.json", timeout=6)
+        r = requests.get(GH_API_BASE + GITHUB_REPO + "/contents/user_config.json", timeout=6)
         if r.status_code == 200:
             raw = base64.b64decode(r.json()["content"]).decode("utf-8")
             default_cfg.update(json.loads(raw))
@@ -24,24 +25,35 @@ def save_settings_to_github(margin_val, lots_val, agg_val):
     gh_pat = st.secrets.get("GH_PAT", "").strip()
     if not gh_pat:
         return False, "Streamlit Secrets mein GH_PAT add karein."
-    api_url = "https://" + "github.com" + GITHUB_REPO + "/contents/user_config.json"
+    api_url = GH_API_BASE + GITHUB_REPO + "/contents/user_config.json"
     hdr = {"Authorization": f"token {gh_pat}", "Accept": "application/vnd.github.v3+json"}
-    sha = None
     try:
+        sha = None
         get_r = requests.get(api_url, headers=hdr, timeout=8)
         if get_r.status_code == 200:
             sha = get_r.json().get("sha")
-    except Exception:
-        pass
-    payload_str = json.dumps({"margin_usd": float(margin_val), "total_lots": int(lots_val), "aggressive": bool(agg_val)}, indent=2)
-    b64_content = base64.b64encode(payload_str.encode("utf-8")).decode("utf-8")
-    body = {"message": f"Update trading lots to {lots_val}L", "content": b64_content}
-    if sha:
-        body["sha"] = sha
-    put_r = requests.put(api_url, headers=hdr, json=body, timeout=10)
-    if put_r.status_code in [200, 201]:
-        return True, f"✅ Saved! Ab Dashboard aur 10:30 PM Telegram Bot dono {lots_val} Lots (${margin_val:.0f}) par chalenge."
-    return False, f"Save Error ({put_r.status_code}): {put_r.text}"
+        payload_str = json.dumps({"margin_usd": float(margin_val), "total_lots": int(lots_val), "aggressive": bool(agg_val)}, indent=2)
+        b64_content = base64.b64encode(payload_str.encode("utf-8")).decode("utf-8")
+        body = {"message": f"Update trading lots to {lots_val}L", "content": b64_content}
+        if sha:
+            body["sha"] = sha
+        put_r = requests.put(api_url, headers=hdr, json=body, timeout=10)
+        if put_r.status_code in [200, 201]:
+            return True, f"✅ Saved! Ab Dashboard aur 10:30 PM Telegram Bot dono {lots_val} Lots (${margin_val:.0f}) par chalenge."
+        return False, f"Save Error ({put_r.status_code}): {put_r.text}"
+    except Exception as e:
+        return False, f"Network Error: {e}"
+
+
+    
+   
+    
+
+
+    
+    
+        
+    
 
 st.set_page_config(page_title="Delta India BTC 1DTE 10:30 PM Pro Dashboard — Piyush Modi", layout="centered")
 
