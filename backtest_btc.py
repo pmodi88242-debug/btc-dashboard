@@ -488,13 +488,16 @@ def render_live_signal():
 
 with tab1:
     render_live_signal()
+    
+
 
 with tab2:
-    st.subheader("📈 1-Year Monthly Accuracy, Return % & Exit Timestamps")
+    st.subheader("📈 Dual Compounding (Monthly $75 + 50L + Profit Reinvest Lots)")
     p1, p2, p3 = st.columns(3)
     start_lots_in = p1.number_input("Month 1 Starting Lots", min_value=10, max_value=10000, value=50, step=5)
-    add_lots_per_mo = p2.number_input("Har Mahine Kitne Lots Add Karein (+)", min_value=0, max_value=5000, value=25, step=5)
-    extra_usd_per_mo = p3.number_input("Har Mahine Extra $ Deposit (Optional)", min_value=0.0, max_value=10000.0, value=0.0, step=10.0)
+    add_lots_per_mo = p2.number_input("Har Mahine Deposit Lots (+)", min_value=0, max_value=5000, value=50, step=5)
+    extra_usd_per_mo = p3.number_input("Har Mahine Extra $ Deposit", min_value=0.0, max_value=10000.0, value=75.0, step=15.0)
+    reinvest_profit_lots = st.checkbox("🔄 Auto-Add Profit Lots (Har $75 Profit par +50 Extra Lots Auto-Add Karein)", value=True)
 
     try:
         res_df = run_1yr_additive_backtest()
@@ -512,12 +515,16 @@ with tab2:
         month_lot_map = {}
 
         for idx, m in enumerate(months):
-            active_lots = start_lots_in + (idx * add_lots_per_mo)
-            month_lot_map[m] = active_lots
             if idx > 0 and extra_usd_per_mo > 0:
                 cur_cap += extra_usd_per_mo
                 total_dep += extra_usd_per_mo
 
+            if reinvest_profit_lots:
+                active_lots = max(start_lots_in, int(cur_cap / 75.0) * 50)
+            else:
+                active_lots = start_lots_in + (idx * add_lots_per_mo)
+
+            month_lot_map[m] = active_lots
             m_start_cap = cur_cap
             m_df = res_df[res_df["Month"] == m]
             m_comp = m_df[m_df["Status"].isin(["WIN (90% TP)", "LOSS (2x SL)"])]
@@ -552,11 +559,11 @@ with tab2:
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("🎯 AI Win Accuracy", f"{acc:.2f}%", f"{wins}W / {total_t - wins}L")
-        c2.metric("💰 1-Year Net Profit", f"+${net_profit:,.2f}", f"End Bal: ${cur_cap:,.2f}")
-        c3.metric("📈 1-Year Total ROI", f"{net_roi:+.1f}%", f"Start {start_lots_in}L → End {active_lots}L")
+        c2.metric("💰 1-Year Net Profit", f"+${net_profit:,.2f}", f"Deposited: ${total_dep:,.0f} | End: ${cur_cap:,.0f}")
+        c3.metric("📈 1-Year Return on Dep", f"{net_roi:+.1f}%", f"Start {start_lots_in}L → End {active_lots}L")
         c4.metric("📉 Max Drawdown", f"-${max_dd_usd:.2f}", f"-{max_dd_pct:.1f}% Peak Dip")
 
-        st.markdown("### 📅 Month-by-Month Accuracy % & Return % Table")
+        st.markdown("### 📅 Month-by-Month Dual Compounding Table")
         st.dataframe(comp_table, width="stretch", hide_index=True)
 
         res_df["Lots"] = res_df["Month"].map(month_lot_map)
@@ -566,4 +573,4 @@ with tab2:
         display_cols = ["Date", "AI_Win%", "Regime", "Action", "Strike", "Lots", "Status", "Exit Time (IST)", "Trade PnL ($)"]
         st.dataframe(res_df[display_cols].iloc[::-1].head(20), width="stretch", hide_index=True)
     except Exception as e:
-        st.error(f"Backtest error: {e}")   
+        st.error(f"Backtest error: {e}")
