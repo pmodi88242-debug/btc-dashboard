@@ -70,6 +70,8 @@ def get_news_events_for_dt(dt_ist):
         alerts.append("US CPI/PPI Window")
     if dt_ist.month in [1, 3, 5, 6, 7, 9, 11, 12] and 14 <= day <= 21 and weekday in [1, 2]:
         alerts.append("FOMC Fed Meeting")
+    if dt_ist.month == 1 and day in [1, 2]:
+        alerts.append("New Year Low-Liquidity Spike Risk")
     return alerts
 
 def add_indicators(df):
@@ -243,7 +245,7 @@ def run_genuine_backtest_2yr_1030pm(aggressive=False, days=730):
         iv_adj = 1.12 if ((r["straddle"] / spot) * 100.0 < 1.8) else 1.0
         if sc >= 2:
             side, strike_txt, gross_prem_btc = "1-SIDE PUT", f"{int(put_s)} PE", spot * base_yield * iv_adj
-        elif sc <= -2:
+        elif sc <= -1:
             side, strike_txt, gross_prem_btc = "1-SIDE CALL", f"{int(call_s)} CE", spot * base_yield * iv_adj
         else:
             side, strike_txt, gross_prem_btc = "STRANGLE (50/50)", f"{int(put_s)} PE + {int(call_s)} CE", spot * base_yield * iv_adj
@@ -264,7 +266,7 @@ def run_genuine_backtest_2yr_1030pm(aggressive=False, days=730):
                         put_hit = True
                         hit_candle_time = c_close_ist
                         break
-                elif sc <= -2:
+                elif sc <= -1:
                     if c_row["high"] >= call_sl:
                         call_hit = True
                         hit_candle_time = c_close_ist
@@ -282,7 +284,7 @@ def run_genuine_backtest_2yr_1030pm(aggressive=False, days=730):
             if loss:
                 dte_tag = "0 DTE" if hit_candle_time.date() == exp_date else "1 DTE"
                 exit_time_str = f"{dte_tag} | {hit_candle_time.strftime('%d-%b %I:%M %p')}"
-                if abs(sc) >= 2:
+                if sc >= 2 or sc <= -1:
                     net_pnl_btc = -gross_prem_btc * 1.18
                 else:
                     net_pnl_btc = (-gross_prem_btc * 1.18) if (put_hit and call_hit) else (-gross_prem_btc * 0.45)
@@ -315,7 +317,6 @@ def run_genuine_backtest_2yr_1030pm(aggressive=False, days=730):
 now_ist_top = datetime.now(IST)
 st.title("⚡ Delta India BTC 1DTE (10:30 PM IST) Pro Dashboard — Piyush Modi")
 
-# Telegram Alert Configuration Box
 with st.expander("📲 Telegram Alert Setup (Auto 10:30 PM IST & Instant Signal)", expanded=False):
     tg_c1, tg_c2 = st.columns(2)
     tg_token = tg_c1.text_input("Telegram Bot Token (@BotFather)", value="", type="password", placeholder="123456789:ABCdef...")
@@ -428,10 +429,10 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
                 f"💰 Est. Profit: <b>+${est_tp_usd:.2f} (+{est_roi_pct:.1f}%)</b>\n\n"
                 f"{news_tag}"
             )
-        elif sc <= -2:
+        elif sc <= -1:
             est_tp_usd = call_prem * 0.90 * one_side_btc
             est_roi_pct = (est_tp_usd / live_margin) * 100.0
-            st.error(f"## 🔴 1-SIDED BEARISH (Score: {sc:+d}/5) — SELL {live_total_lots} LOTS CALL\n### 👉 Contract: **`C-BTC-{int(otm_call)}-{exp_s}`** (**{live_total_lots} Lots**)\n* **Sell Entry (Real Bid):** **`${call_prem:.2f}`** | **🎯 90% TP (Limit Buy):** **`${call_prem*0.10:.2f}`** | **🛑 2x SL:** **`${call_prem*2:.2f}`**\n* **💰 Est. 90% TP Profit ({live_total_lots}L):** **`+${est_tp_usd:.2f}`** (**`+{est_roi_pct:.2f}%`** on ${live_margin:,.0f} Margin)")
+            st.error(f"## 🔴 BEARISH PROTECTION (Score: {sc:+d}/5) — SELL {live_total_lots} LOTS CALL ONLY\n### 👉 Contract: **`C-BTC-{int(otm_call)}-{exp_s}`** (**{live_total_lots} Lots** — Put Side Blocked for Safety)\n* **Sell Entry (Real Bid):** **`${call_prem:.2f}`** | **🎯 90% TP (Limit Buy):** **`${call_prem*0.10:.2f}`** | **🛑 2x SL:** **`${call_prem*2:.2f}`**\n* **💰 Est. 90% TP Profit ({live_total_lots}L):** **`+${est_tp_usd:.2f}`** (**`+{est_roi_pct:.2f}%`** on ${live_margin:,.0f} Margin)")
             tg_msg = (
                 f"⚡ <b>DELTA INDIA 1DTE SIGNAL (10:30 PM)</b>\n"
                 f"🕒 Time: {now_ist.strftime('%d-%b %I:%M %p IST')}\n"
@@ -461,7 +462,6 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
                 f"{news_tag}"
             )
 
-        # Manual Send Trigger
         if manual_trigger:
             ok, status_msg = send_telegram_alert(bot_token, chat_id, tg_msg)
             if ok:
@@ -469,7 +469,6 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
             else:
                 st.error(f"Telegram Alert Failed: {status_msg}")
 
-        # Auto Send at 10:30 PM IST (Once per day)
         today_key = now_ist.strftime("%Y-%m-%d")
         if auto_1030 and bot_token and chat_id:
             if now_ist.hour == 22 and now_ist.minute == 30:
@@ -485,8 +484,8 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
 | Score Range | Market Bias | Position Sizing (${live_margin:,.0f} Margin) | Target & Stop-Loss Rule |
 | :--- | :--- | :--- | :--- |
 | **`+2` se `+5`** | Strong Bullish | **Sirf PUT Sell ({live_total_lots} Lots)** | 🎯 **90% Profit (`0.10x`)** | 🛑 **2x Prem** SL |
-| **`-1`, `0`, `+1`** | Neutral / Choppy | **STRANGLE ({half_lots} PE + {half_lots} CE)** | 🎯 **90% Profit (`0.10x`)** | 🛑 **2x Prem** SL |
-| **`-2` se `-5`** | Strong Bearish | **Sirf CALL Sell ({live_total_lots} Lots)** | 🎯 **90% Profit (`0.10x`)** | 🛑 **2x Prem** SL |
+| **`0`, `+1`** | Calm / Range-Bound | **STRANGLE ({half_lots} PE + {half_lots} CE)** | 🎯 **90% Profit (`0.10x`)** | 🛑 **2x Prem** SL |
+| **`-1` se `-5`** | Bearish Protection | **Sirf CALL Sell ({live_total_lots} Lots)** | 🎯 **90% Profit (`0.10x`)** | 🛑 **2x Prem** SL |
         """)
     except Exception as e:
         st.warning(f"Live feed reconnecting... ({e})")
