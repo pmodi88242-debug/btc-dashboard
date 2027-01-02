@@ -5,7 +5,7 @@ import numpy as np
 import time
 from datetime import datetime, timezone, timedelta
 import json
-import base64
+import base64zzzz
 
 GITHUB_REPO = "pmodi88242-debug/btc-dashboard"
 GH_API_BASE = "https://" + "api." + "github.com" + "/repos/"
@@ -300,11 +300,7 @@ def run_genuine_backtest_2yr_1030pm(aggressive=False, days=730):
         else:
             side, strike_txt, gross_prem_btc = "STRANGLE (50/50)", f"{int(put_s)} PE + {int(call_s)} CE", spot * base_yield * iv_adj
 
-        put_sl, call_sl = spot - (put_buf * 0.70), spot + (call_buf * 0.70)
         exp_date = (r["ist"] + timedelta(hours=20)).date()
-
-                exp_date = (r["ist"] + timedelta(hours=20)).date()
-
         if i + 5 <= len(df):
             win_df = df.iloc[i : i + 5]
             win_net_factor = 0.90 * 0.85
