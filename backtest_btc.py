@@ -324,8 +324,8 @@ with st.expander("📲 Telegram Alert Setup (Auto 10:30 PM IST & Instant Signal)
     
     tg_auto_1030 = st.checkbox("⏰ Roz Raat 10:30 PM IST par Telegram par Auto-Alert bhejein (Jab Dashboard khula ho)", value=True)
     send_now_btn = False
-    if st.button("🚀 Send Current Live Signal to Telegram Now"):
-        st.session_state["tg_manual_fire"] = True
+    
+    
 
 today_news = get_news_events_for_dt(now_ist_top)
 if today_news:
@@ -465,13 +465,18 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
                 f"{news_tag}"
             )
 
-        if st.session_state.get("tg_manual_fire", False):
-            st.session_state["tg_manual_fire"] = False
+        if st.button("🚀 Send Current Live Signal to Telegram Now", key="tg_direct_btn"):
             ok, status_msg = send_telegram_alert(bot_token, chat_id, tg_msg)
             if ok:
-                st.success("✅ Telegram par Live Signal bhej diya gaya hai!")
+                st.success("✅ Telegram par Live Signal bhej diya gaya hai! Apna phone check karein.")
             else:
                 st.error(f"❌ Telegram Alert Failed: {status_msg}")
+            
+            
+            
+                
+            
+    
             
             
                 
