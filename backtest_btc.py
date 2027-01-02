@@ -319,8 +319,9 @@ st.title("⚡ Delta India BTC 1DTE (10:30 PM IST) Pro Dashboard — Piyush Modi"
 
 with st.expander("📲 Telegram Alert Setup (Auto 10:30 PM IST & Instant Signal)", expanded=False):
     tg_c1, tg_c2 = st.columns(2)
-    tg_token = tg_c1.text_input("Telegram Bot Token (@BotFather)", value="", type="password", placeholder="123456789:ABCdef...")
-    tg_chat_id = tg_c2.text_input("Telegram Chat ID (@userinfobot)", value="", placeholder="987654321")
+    tg_token = tg_c1.text_input("Telegram Bot Token (@BotFather)", value=st.secrets.get("TG_BOT_TOKEN", ""), type="password")
+    tg_chat_id = tg_c2.text_input("Telegram Chat ID (@userinfobot)", value=str(st.secrets.get("TG_CHAT_ID", "")))
+    
     tg_auto_1030 = st.checkbox("⏰ Roz Raat 10:30 PM IST par Telegram par Auto-Alert bhejein (Jab Dashboard khula ho)", value=True)
     send_now_btn = st.button("🚀 Send Current Live Signal to Telegram Now")
 
