@@ -453,12 +453,13 @@ def _render_live_body(agg_mode, live_margin, live_total_lots, bot_token, chat_id
         recent_30 = bt_done.head(30)
         acc_daily_30 = ((recent_30["Status"] == "WIN (90% TP)").sum() / len(recent_30) * 100.0) if len(recent_30) > 0 else 0.0
 
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Delta BTC Live Spot", f"${spot:,.2f}")
-        c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.2f}", f"C: ${atm_c:.2f} + P: ${atm_p:.2f}")
-        c3.metric("Daily Accuracy (30D)", f"{acc_daily_30:.1f}%", f"2-Yr Acc: {acc_2yr:.1f}%")
-        c4.metric("Strike Safe Buffer", f"±${put_buf:,.0f}", regime_label)
-        st.divider()
+        r1_c1, r1_c2 = st.columns(2)
+        r1_c1.metric("Delta BTC Live Spot", f"${spot:,.2f}")
+        r1_c2.metric(f"ATM Straddle ({int(atm)})", f"${straddle:,.2f}", f"C: ${atm_c:.2f} + P: ${atm_p:.2f}")
+        r2_c1, r2_c2 = st.columns(2)
+        r2_c1.metric("Daily Accuracy (30D)", f"{acc_daily_30:.1f}%", f"2-Yr Acc: {acc_2yr:.1f}%")
+        r2_c2.metric("Strike Safe Buffer", f"±${put_buf:,.0f}", regime_label)
+       
 
         one_side_btc = live_total_lots * 0.001
         half_lots = live_total_lots // 2
@@ -666,12 +667,13 @@ with tab2:
         avg_monthly_ret_pct = float(comp_df["ret_num"].mean()) if len(comp_df) > 0 else 0.0
 
         st.markdown("### 📊 2-Year (730 Days) & Daily 10:30 PM Performance Summary")
-        k1, k2, k3, k4, k5 = st.columns(5)
-        k1.metric("2-Year Accuracy", f"{accuracy_2yr:.2f}%", f"{total_wins}W / {total_losses}L")
-        k2.metric("Daily Acc (Last 30D)", f"{daily_acc_30:.1f}%", f"PF: {profit_factor:.2f}")
-        k3.metric("Avg Monthly Profit", f"${avg_monthly_profit:+,.2f}", f"2Y Total: ${cumulative_profit:+,.2f}")
-        k4.metric("Avg Monthly Return", f"{avg_monthly_ret_pct:+.1f}%/mo", f"Final Margin: ${active_margin:,.0f}")
-        k5.metric("Max Drawdown", f"-${max_dd_usd:.2f}", f"-{max_dd_pct:.1f}% Peak DD")
+        row1_a, row1_b, row1_c = st.columns(3)
+        row1_a.metric("2-Year Accuracy", f"{accuracy_2yr:.2f}%", f"{total_wins}W / {total_losses}L")
+        row1_b.metric("Daily Acc (Last 30D)", f"{daily_acc_30:.1f}%", f"Profit Factor: {profit_factor:.2f}")
+        row1_c.metric("Max Drawdown", f"-${max_dd_usd:.2f}", f"-{max_dd_pct:.1f}% from Peak")
+        row2_a, row2_b = st.columns(2)
+        row2_a.metric("Avg Monthly Profit", f"${avg_monthly_profit:+,.2f} / mo", f"2-Yr Total: ${cumulative_profit:+,.2f}")
+        row2_b.metric("Avg Monthly Return", f"{avg_monthly_ret_pct:+.1f}% / mo", f"Final Margin: ${active_margin:,.0f}")
 
         st.markdown("#### 📈 2-Year Month-by-Month Profit ($) Chart")
         st.bar_chart(comp_df.set_index("Month")[["Monthly Profit ($)"]])
