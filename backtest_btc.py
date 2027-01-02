@@ -4,6 +4,44 @@ import pandas as pd
 import numpy as np
 import time
 from datetime import datetime, timezone, timedelta
+import json
+import base64
+
+GITHUB_REPO = "pmodi88242-debug/btc-dashboard"
+
+def load_saved_settings():
+    default_cfg = {"margin_usd": 75.0, "total_lots": 50, "aggressive": False}
+    try:
+        r = requests.get("https://" + "github.com" + GITHUB_REPO + "/contents/user_config.json", timeout=6)
+        if r.status_code == 200:
+            raw = base64.b64decode(r.json()["content"]).decode("utf-8")
+            default_cfg.update(json.loads(raw))
+    except Exception:
+        pass
+    return default_cfg
+
+def save_settings_to_github(margin_val, lots_val, agg_val):
+    gh_pat = st.secrets.get("GH_PAT", "").strip()
+    if not gh_pat:
+        return False, "Streamlit Secrets mein GH_PAT add karein."
+    api_url = "https://" + "github.com" + GITHUB_REPO + "/contents/user_config.json"
+    hdr = {"Authorization": f"token {gh_pat}", "Accept": "application/vnd.github.v3+json"}
+    sha = None
+    try:
+        get_r = requests.get(api_url, headers=hdr, timeout=8)
+        if get_r.status_code == 200:
+            sha = get_r.json().get("sha")
+    except Exception:
+        pass
+    payload_str = json.dumps({"margin_usd": float(margin_val), "total_lots": int(lots_val), "aggressive": bool(agg_val)}, indent=2)
+    b64_content = base64.b64encode(payload_str.encode("utf-8")).decode("utf-8")
+    body = {"message": f"Update trading lots to {lots_val}L", "content": b64_content}
+    if sha:
+        body["sha"] = sha
+    put_r = requests.put(api_url, headers=hdr, json=body, timeout=10)
+    if put_r.status_code in [200, 201]:
+        return True, f"✅ Saved! Ab Dashboard aur 10:30 PM Telegram Bot dono {lots_val} Lots (${margin_val:.0f}) par chalenge."
+    return False, f"Save Error ({put_r.status_code}): {put_r.text}"
 
 st.set_page_config(page_title="Delta India BTC 1DTE 10:30 PM Pro Dashboard — Piyush Modi", layout="centered")
 
@@ -510,11 +548,22 @@ else:
     live_panel_fn = _render_live_body
 
 with tab1:
-    c_m1, c_m2 = st.columns(2)
-    live_margin = c_m1.number_input("Current Active Margin ($)", min_value=15.0, max_value=100000.0, value=75.0, step=75.0)
-    auto_lots = max(2, int(round((live_margin / 75.0) * 50 / 2.0) * 2))
-    live_total_lots = c_m2.number_input("Total Lots (Auto-Scaled @ $75=50L)", min_value=2, max_value=100000, value=auto_lots, step=2)
+    saved_cfg = load_saved_settings()
+    c_m1, c_m2, c_m3 = st.columns([1, 1, 1.1])
+    live_margin = c_m1.number_input("My Active Margin ($)", min_value=15.0, max_value=100000.0, value=float(saved_cfg["margin_usd"]), step=15.0)
+    live_total_lots = c_m2.number_input("My Trading Lots (1-Side / Str)", min_value=2, max_value=100000, value=int(saved_cfg["total_lots"]), step=2)
+    c_m3.write("")
+    c_m3.write("")
+    if c_m3.button("💾 Save My Lots & Margin"):
+        ok_save, msg_save = save_settings_to_github(live_margin, live_total_lots, is_aggressive)
+        if ok_save:
+            st.success(msg_save)
+        else:
+            st.error(msg_save)
     live_panel_fn(is_aggressive, live_margin, live_total_lots, tg_token, tg_chat_id, tg_auto_1030, send_now_btn)
+    
+    
+    
 
 with tab2:
     st.subheader("📅 2-Year (730 Days) 10:30 PM Backtest + Step-Up ($75 → $150 → $225)")
